@@ -184,7 +184,7 @@ struct ClipArchive {
     let stamp = LANWire.now
     let folders: [Packet] = library.orderedFolders.map { name in
       [
-        "id": library.folderID(name), "name": name, "icon": "folder",
+        "id": library.folderID(name), "name": name, "icon": library.folderIcon(name),
         "created_at": stamp, "updated_at": stamp, "sort_order": library.folderSortOrder(name),
       ]
     }
@@ -235,7 +235,8 @@ struct ClipArchive {
       {
         folders[id] = name
         library.includeImportedCollection(
-          name, id: id, sortOrder: (row["sort_order"] ?? row["sortOrder"]) as? Int ?? 0)
+          name, id: id, sortOrder: (row["sort_order"] ?? row["sortOrder"]) as? Int ?? 0,
+          icon: row["icon"] as? String ?? "folder")
       }
     }
     for row in json["memberships"] as? [Packet] ?? [] {

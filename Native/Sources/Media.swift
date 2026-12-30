@@ -1,4 +1,5 @@
 import Carbon
+import UserNotifications
 import CoreGraphics
 import SwiftUI
 
@@ -127,6 +128,40 @@ enum Media {
     }
   }
 
+  static func libraryLyrics(for media: MediaState) async -> TrackLyrics? {
+    await withCheckedContinuation { continuation in
+      queue.async {
+        let local = TrackLyrics.local(artist: media.artist, title: media.title)
+        if let local, local.timed {
+          continuation.resume(returning: local)
+          return
+        }
+        guard media.app == .music, media.app.running else {
+          continuation.resume(returning: local)
+          return
+        }
+        let script = NSAppleScript(source: """
+          tell application id "com.apple.Music"
+            set playingTrack to current track
+            with timeout of 2 seconds
+              return {name of playingTrack, artist of playingTrack, lyrics of playingTrack}
+            end timeout
+          end tell
+          """)
+        var error: NSDictionary?
+        guard let result = script?.executeAndReturnError(&error), error == nil,
+              result.atIndex(1)?.stringValue == media.title,
+              result.atIndex(2)?.stringValue == media.artist,
+              let value = result.atIndex(3), value.descriptorType != typeType,
+              let text = value.stringValue else {
+          continuation.resume(returning: local)
+          return
+        }
+        continuation.resume(returning: TrackLyrics(text) ?? local)
+      }
+    }
+  }
+
   static func perform(
     _ action: Action, on app: MediaApp, completion: @escaping @Sendable (Bool) -> Void
   ) {
@@ -191,11 +226,60 @@ private final class NotchHostingView: NSHostingView<ModifiedContent<NotchWidgets
   @Published var expanded = false
   @Published var tab = WidgetTab.music
   @Published var countdown = Countdown()
+  @Published private(set) var timerFinished = false
+  private var alarmCollapse: Task<Void, Never>?
+  private var alarmOpenedPanel = false
+
+  func toggleCountdown() {
+    countdown.toggle()
+    guard countdown.deadline != nil else { return }
+    let center = UNUserNotificationCenter.current()
+    center.getNotificationSettings { settings in
+      if settings.authorizationStatus == .notDetermined {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+      }
+    }
+  }
+
+  private func finishCountdown() {
+    timerFinished = true
+    let label = AppLanguage.text("notch_" + countdown.mode.rawValue)
+    store?.sharing.notify(AppLanguage.text("timer_finished") + " · " + label)
+    if UserDefaults.standard.object(forKey: "soundEnabled") as? Bool ?? true {
+      if NSSound(named: "Glass")?.play() != true { NSSound.beep() }
+    }
+    alarmOpenedPanel = !expanded
+    guard alarmOpenedPanel, panel != nil else { return }
+    expand(true)
+    alarmCollapse?.cancel()
+    alarmCollapse = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(10)) } catch { return }
+      guard let self, self.timerFinished, self.config.collapse,
+            self.panel?.frame.contains(NSEvent.mouseLocation) != true else { return }
+      self.expand(false)
+    }
+  }
+
+  func dismissAlarm(restart: Bool = false) {
+    alarmCollapse?.cancel()
+    timerFinished = false
+    if restart { toggleCountdown() }
+    if alarmOpenedPanel { expand(false) }
+    alarmOpenedPanel = false
+  }
   @Published var events: [NotchEntry] = read("events", []) { didSet { save("events", events) } }
   @Published var notes: [NotchEntry] = read("notes", []) { didSet { save("notes", notes) } }
-  @Published var config = read("config", NotchConfig()) {
+  let quickChat = NotchChatSession()
+  let translator = TranslationSession()
+  private static func savedConfig() -> NotchConfig {
+    var config = read("config", NotchConfig())
+    config.migrateWidgets()
+    return config
+  }
+  @Published var config = savedConfig() {
     didSet {
       save("config", config)
+      if !config.tabs.contains(.ai) { quickChat.reset() }
       if !config.tabs.contains(tab) {
         tab = WidgetTab.allCases.first(where: { config.tabs.contains($0) }) ?? .music
       }
@@ -218,7 +302,7 @@ private final class NotchHostingView: NSHostingView<ModifiedContent<NotchWidgets
   private var tick: Timer?
   private var layoutScheduled = false
   var showsMusicSummary: Bool { config.tabs.contains(.music) && media?.playing == true }
-  var showsTimerSummary: Bool { config.tabs.contains(.timer) && countdown.deadline != nil }
+  var showsTimerSummary: Bool { timerFinished || (config.tabs.contains(.timer) && countdown.deadline != nil) }
   func physicalNotchWidth(on screen: NSScreen?) -> CGFloat {
     guard !config.island, let screen, screen.safeAreaInsets.top > 0 else { return 0 }
     guard let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea else {
@@ -295,7 +379,10 @@ private final class NotchHostingView: NSHostingView<ModifiedContent<NotchWidgets
       layoutPanel(expanded: true)
       panel.contentView?.layoutSubtreeIfNeeded()
     }
-    withAnimation(reduceMotion ? nil : .easeOut(duration: Self.transitionSeconds)) {
+    let motion = value
+      ? Animation.timingCurve(0.19, 0.85, 0.23, 1, duration: 0.42)
+      : Animation.timingCurve(0.38, 0, 0.2, 1, duration: Self.transitionSeconds)
+    withAnimation(reduceMotion ? nil : motion) {
       expanded = value
     }
     if !value {
@@ -312,7 +399,7 @@ private final class NotchHostingView: NSHostingView<ModifiedContent<NotchWidgets
       }
     }
   }
-  private static let transitionSeconds = 0.24
+  private static let transitionSeconds = 0.29
   func layout() {
     guard !layoutScheduled else { return }
     layoutScheduled = true
@@ -390,13 +477,14 @@ private final class NotchHostingView: NSHostingView<ModifiedContent<NotchWidgets
       countdown.configure(mode, options: config)
     }
     if tick == nil {
-      tick = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+      let clock = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
         Task { @MainActor in
           guard let self, self.countdown.deadline != nil else { return }
-          self.countdown.tick()
-          if self.countdown.remaining == 0 { NSSound.beep() }
+          if self.countdown.tick() { self.finishCountdown() }
         }
       }
+      tick = clock
+      RunLoop.main.add(clock, forMode: .common)
     }
     refresh()
     timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
@@ -481,14 +569,69 @@ private final class NotchHostingView: NSHostingView<ModifiedContent<NotchWidgets
 }
 
 struct NotchMediaView: View {
+  @State private var lyrics: TrackLyrics?
+  @State private var lyricsFor: [String] = []
+  @State private var loadingLyrics = true
+  @State private var lyricsFailed = false
+  @State private var lyricRetry = 0
+  @AppStorage("onlineLyrics") private var onlineLyrics = true
+  @Environment(\.accessibilityReduceMotion) private var reduce
   @ObservedObject var model: Notch
   @AppStorage("accentColor") private var accentKey = "indigo"
 
   var body: some View {
     VStack(spacing: 10) {
       if let media = model.media {
-        NotchPlaybackControls(model: model, media: media)
-          .id([media.app.rawValue, media.title, media.artist, media.album])
+        let song = [media.app.rawValue, media.title, media.artist, media.album,
+                    String(media.duration.rounded()), String(onlineLyrics)]
+        HStack(spacing: 14) {
+          VStack(spacing: 8) {
+            NotchPlaybackControls(model: model, media: media)
+          }.frame(maxWidth: .infinity)
+          Group {
+            if let lyrics, lyricsFor == song {
+              LyricsPanel(lyrics: lyrics, position: media.position, playing: media.playing,
+                          accent: Palette.color(accentKey))
+            } else {
+              VStack(spacing: 10) {
+                Label("notch_lyrics", systemImage: "quote.opening").font(.headline)
+                if loadingLyrics || lyricsFor != song {
+                  ProgressView().controlSize(.small)
+                  Text("lyrics_searching").font(.caption)
+                } else if onlineLyrics {
+                  Text(lyricsFailed ? "lyrics_unavailable" : "lyrics_no_match")
+                    .font(.callout).foregroundStyle(.secondary)
+                  Button("try_again") { lyricRetry += 1 }
+                } else {
+                  Button("notch_lyrics_auto") { onlineLyrics = true }
+                }
+              }.multilineTextAlignment(.center).padding(10)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+            }
+          }.frame(width: 272)
+            .transition(reduce ? .opacity : .opacity.combined(with: .offset(x: 14)))
+        }.id(song)
+          .task(id: song + [String(lyricRetry)]) {
+            loadingLyrics = true
+            lyricsFailed = false
+            let library = await Media.libraryLyrics(for: media)
+            guard !Task.isCancelled else { return }
+            let retrying = lyricsFor == song && lyricRetry > 0
+            lyricsFor = song
+            lyrics = library
+            defer { if !Task.isCancelled { loadingLyrics = false } }
+            guard onlineLyrics, library?.timed != true else { return }
+            let query = LyricsQuery(title: media.title, artist: media.artist,
+                                    album: media.album, duration: media.duration)
+            do {
+              let result = try await LyricsLookup.shared.find(query, refresh: retrying)
+              guard !Task.isCancelled, let result, result.timed || library == nil else { return }
+              withAnimation(reduce ? nil : .smooth(duration: 0.35)) { lyrics = result }
+            } catch {
+              if !Task.isCancelled { lyricsFailed = true }
+            }
+          }
       } else {
         Image(systemName: "music.note").font(.largeTitle).foregroundStyle(Palette.color(accentKey))
         Text("notch_media_idle").font(.headline)
@@ -507,6 +650,12 @@ struct NotchMediaView: View {
         Text("notch_media_error").font(.caption).foregroundStyle(.secondary)
       }
     }.frame(maxWidth: .infinity, maxHeight: .infinity)
+      .task {
+        while !Task.isCancelled {
+          model.refresh()
+          do { try await Task.sleep(for: .seconds(1)) } catch { return }
+        }
+      }
   }
 }
 
@@ -547,7 +696,7 @@ private struct NotchPlaybackControls: View {
       button("forward.fill", "notch_media_next", .next)
       button("repeat", "notch_media_repeat", .repeatQueue, active: media.repeating == true)
         .disabled(media.repeating == nil)
-    }.buttonStyle(.plain)
+    }.buttonStyle(NotchPress())
 
     Slider(
       value: Binding(get: { seek ?? media.position }, set: { seek = $0 }),
@@ -571,7 +720,10 @@ private struct NotchPlaybackControls: View {
     Button {
       model.control(action, on: media.app)
     } label: {
-      Image(systemName: symbol).frame(width: 26, height: 24)
+      Image(systemName: symbol)
+        .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+        .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: symbol)
+        .frame(width: 26, height: 24)
         .foregroundStyle(active ? Palette.color(accentKey) : Color.primary)
         .contentShape(Rectangle())
     }.help(label).accessibilityLabel(Text(label))
@@ -598,6 +750,24 @@ private struct NotchPlaybackWaveform: View {
         let shading = GraphicsContext.Shading.linearGradient(
           Gradient(colors: colors), startPoint: .zero, endPoint: CGPoint(x: size.width, y: 0))
 
+        // Both contours share the bars' clock and stop when playback pauses.
+        var ribbon = Path()
+        for edge in [1.0, -1.0] {
+          for sample in 0...barCount {
+            let t = Double(sample) / Double(barCount)
+            let x = edge > 0 ? t : 1 - t
+            let drift = sin(phase * 0.7 + x * 13) * 0.08
+            let swell = 0.26 + 0.09 * sin(phase + x * 19 + edge)
+            let y = 0.5 + sin(.pi * x) * (drift + edge * swell)
+            let point = CGPoint(x: x * size.width, y: y * size.height)
+            if edge > 0 && sample == 0 { ribbon.move(to: point) }
+            else { ribbon.addLine(to: point) }
+          }
+        }
+        ribbon.closeSubpath()
+        graphics.fill(ribbon, with: .color(accent.opacity(0.16)))
+        graphics.stroke(ribbon, with: .color(accent.opacity(0.32)), lineWidth: 0.7)
+
         for bar in 0..<barCount {
           let position = Double(bar)
           let progress = (position + 0.5) / Double(barCount)
@@ -613,5 +783,191 @@ private struct NotchPlaybackWaveform: View {
       }
     }
     .opacity(animating ? 1 : 0.55)
+  }
+}
+
+struct TrackLyrics: Sendable {
+  struct Line: Sendable {
+    let time: Double?
+    let text: String
+  }
+  let lines: [Line]
+  var timed: Bool { lines.first?.time != nil }
+
+  init?(_ text: String) {
+    var stamped = [Line]()
+    var plain = [Line]()
+    var offset = 0.0
+    for raw in text.split(whereSeparator: \.isNewline) {
+      var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+      if let tag = value.wholeMatch(of: #/\[offset:([+-]?[0-9]+)\]/#) {
+        offset = (Double(tag.1) ?? 0) / 1000
+        continue
+      }
+      if value.wholeMatch(of: #/\[[a-zA-Z]+:.*\]/#) != nil { continue }
+      var times = [Double]()
+      while let stamp = value.prefixMatch(of: #/\[([0-9]{1,3}):([0-9]{2}(?:\.[0-9]{1,3})?)\]/#),
+        let minutes = Double(stamp.1), let seconds = Double(stamp.2), seconds < 60 {
+        times.append(minutes * 60 + seconds)
+        value.removeSubrange(stamp.range)
+      }
+      value = value.trimmingCharacters(in: .whitespaces)
+      guard !value.isEmpty else { continue }
+      if times.isEmpty { plain.append(Line(time: nil, text: value)) }
+      for time in times { stamped.append(Line(time: time, text: value)) }
+    }
+    lines = stamped.isEmpty ? plain : stamped.sorted { $0.time! < $1.time! }.map {
+      Line(time: $0.time! - offset, text: $0.text)
+    }
+    if lines.isEmpty { return nil }
+  }
+
+  func active(at position: Double) -> Int? {
+    guard timed else { return nil }
+    return lines.lastIndex { ($0.time ?? .infinity) <= position }
+  }
+
+  static var folder: URL {
+    FileManager.default.homeDirectoryForCurrentUser.appending(path: "Music/ClipFlow/Lyrics")
+  }
+
+  static func local(artist: String, title: String, directory: URL = folder) -> TrackLyrics? {
+    let name = [artist, title].filter { !$0.isEmpty }.joined(separator: " - ")
+      .replacingOccurrences(of: "/", with: "_")
+    for ext in ["lrc", "txt"] {
+      let url = directory.appending(component: name + "." + ext)
+      guard let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .isSymbolicLinkKey]),
+            info.isRegularFile == true, info.isSymbolicLink != true, (info.fileSize ?? 0) <= 512_000,
+            let text = try? String(contentsOf: url, encoding: .utf8),
+            let lyrics = TrackLyrics(text) else { continue }
+      return lyrics
+    }
+    return nil
+  }
+}
+
+struct LyricsPanel: View {
+  let lyrics: TrackLyrics
+  let position: Double
+  let playing: Bool
+  let accent: Color
+  @State private var sampledAt = Date()
+  @Environment(\.accessibilityReduceMotion) private var reduce
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Label("notch_lyrics", systemImage: "quote.opening").font(.caption.bold())
+        .foregroundStyle(.secondary)
+      TimelineView(.animation(minimumInterval: 0.2, paused: !lyrics.timed || !playing)) { clock in
+        let elapsed = playing ? min(3, max(0, clock.date.timeIntervalSince(sampledAt))) : 0
+        let current = lyrics.active(at: position + elapsed)
+        ScrollViewReader { proxy in
+          ScrollView {
+            LazyVStack(alignment: .leading, spacing: 7) {
+              ForEach(lyrics.lines.indices, id: \.self) { index in
+                let highlight = current == index
+                Text(verbatim: lyrics.lines[index].text)
+                  .font(.system(size: 14, weight: highlight ? .bold : .medium, design: .rounded))
+                  .foregroundStyle(highlight || !lyrics.timed ? Color.primary : .primary.opacity(0.65))
+                  .fixedSize(horizontal: false, vertical: true)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                  .padding(.vertical, 3).padding(.horizontal, 6)
+                  .background(accent.opacity(highlight ? 0.24 : 0), in: RoundedRectangle(cornerRadius: 7))
+                  .id(index)
+              }
+            }
+          }
+          .onChange(of: current, initial: true) { previous, line in
+            withAnimation(reduce || previous == line ? nil : .smooth(duration: 0.32)) {
+              proxy.scrollTo(line ?? 0, anchor: .center)
+            }
+          }
+        }
+      }
+    }.padding(11).background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+      .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.primary.opacity(0.09)))
+      .onChange(of: position) { sampledAt = Date() }
+      .onChange(of: playing) { sampledAt = Date() }
+  }
+}
+
+// Only text is requested, and only while the playback tab is visible.
+struct LyricsQuery: Hashable, Sendable {
+  let title: String
+  let artist: String
+  let album: String
+  let duration: Double
+
+  var request: URLRequest? {
+    guard !title.isEmpty, !artist.isEmpty, duration > 0, duration.isFinite,
+          title.utf8.count <= 500, artist.utf8.count <= 500 else { return nil }
+    var parts = URLComponents(string: "https://lrclib.net/api/search")!
+    parts.queryItems = [URLQueryItem(name: "track_name", value: title),
+                        URLQueryItem(name: "artist_name", value: artist)]
+    parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+    guard let url = parts.url else { return nil }
+    var request = URLRequest(url: url, timeoutInterval: 7)
+    request.setValue("application/json", forHTTPHeaderField: "Accept")
+    request.setValue("ClipFlow/\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "macOS")",
+                     forHTTPHeaderField: "User-Agent")
+    return request
+  }
+
+  private struct Match: Decodable {
+    let trackName: String
+    let artistName: String
+    let albumName: String?
+    let duration: Double
+    let instrumental: Bool?
+    let syncedLyrics: String?
+    let plainLyrics: String?
+  }
+
+  // A single incomplete record (notably a null duration) must not discard the other tracks.
+  private struct SearchEntry: Decodable {
+    let match: Match?
+    init(from decoder: Decoder) throws { match = try? Match(from: decoder) }
+  }
+
+  func bestMatch(in data: Data) throws -> TrackLyrics? {
+    let results = try JSONDecoder().decode([SearchEntry].self, from: data).compactMap(\.match)
+    func normalized(_ name: String) -> String {
+      name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+        .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+    var best: TrackLyrics?
+    var score = -Double.infinity
+    for result in results where result.instrumental != true {
+      let difference = abs(result.duration - duration)
+      guard difference <= 3, normalized(result.trackName) == normalized(title),
+            normalized(result.artistName) == normalized(artist),
+            let candidate = result.syncedLyrics.flatMap(TrackLyrics.init)
+              ?? result.plainLyrics.flatMap(TrackLyrics.init) else { continue }
+      let sameAlbum = !album.isEmpty && normalized(result.albumName ?? "") == normalized(album)
+      let rank = (candidate.timed ? 10.0 : 0) + (sameAlbum ? 4.0 : 0) - difference
+      if rank > score { score = rank; best = candidate }
+    }
+    return best
+  }
+}
+
+actor LyricsLookup {
+  static let shared = LyricsLookup()
+  private let session: URLSession
+  private var last: (query: LyricsQuery, value: TrackLyrics?, expires: Date)?
+
+  init(session: URLSession = URLSession(configuration: .ephemeral)) { self.session = session }
+
+  func find(_ query: LyricsQuery, refresh: Bool = false) async throws -> TrackLyrics? {
+    if !refresh, let last, last.query == query, last.expires > Date() { return last.value }
+    guard let request = query.request else { return nil }
+    let (data, response) = try await session.data(for: request)
+    try Task.checkCancellation()
+    guard (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 2_000_000 else {
+      throw URLError(.badServerResponse)
+    }
+    let result = try query.bestMatch(in: data)
+    last = (query, result, Date().addingTimeInterval(result == nil ? 60 : 1800))
+    return result
   }
 }

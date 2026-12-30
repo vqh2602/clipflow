@@ -135,6 +135,9 @@ struct AgentIntent: Decodable, Sendable {
     if says(#"^(?:clipboard (?:nghĩa )?là gì|what is (?:a |the )?clipboard|define clipboard)[ ?.]*$"#) {
       return Self(operation: .chat)
     }
+    if says(#"^(?:(?:tính|calculate|compute|what is)\s+)?[\d\s.,()+*/×÷−-]*\d\s*[-+*/×÷−]\s*\d"#),
+      !AgentSession.referencesClipboard(text), !says(#"\b(?:mục|kết quả|items?|results?)\b"#)
+    { return Self(operation: .chat) }
     if hasSelection && (model == nil || model?.operation == .chat) { return model }
     let negatedCommand = says(#"\b(?:đừng|không|do not|don't)\s+(?:xoá|xóa|ghim|delete|pin)\b"#)
     if model?.operation == .command && !negatedCommand { return model }

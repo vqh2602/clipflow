@@ -6,6 +6,7 @@ on:
       - 'v*'
       - '!v3.0.0' # Published separately as the native Swift macOS release.
       - '!v3.0.1'
+      - '!v3.0.2'
   workflow_dispatch:
     inputs:
       tag_name:

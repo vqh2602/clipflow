@@ -1,49 +1,72 @@
 import Foundation
+import ImageIO
 import Vision
 
 enum TextRecognition {
-  private static func read(_ data: Data, fast: Bool) throws -> String {
+  private static func read(_ data: Data, fast: Bool) async throws -> String {
     let request = VNRecognizeTextRequest()
     request.recognitionLevel = fast ? .fast : .accurate
-    request.usesLanguageCorrection = true
+    request.usesLanguageCorrection = !fast
     request.automaticallyDetectsLanguage = !fast
-    try VNImageRequestHandler(data: data).perform([request])
-    return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-      .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    return try await withTaskCancellationHandler {
+      let handler: VNImageRequestHandler
+      // Keep the accurate pass at source resolution for very small print.
+      if fast, let source = CGImageSourceCreateWithData(data as CFData, nil),
+        let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+          kCGImageSourceCreateThumbnailFromImageAlways: true,
+          kCGImageSourceCreateThumbnailWithTransform: true,
+          kCGImageSourceThumbnailMaxPixelSize: 2560,
+        ] as CFDictionary) {
+        handler = VNImageRequestHandler(cgImage: image)
+      } else {
+        handler = VNImageRequestHandler(data: data)
+      }
+      try Task.checkCancellation()
+      try handler.perform([request])
+      return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+        .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    } onCancel: { request.cancel() }
   }
 
-  // A cold Vision model can take a long time to compile. Let a fast pass
-  // finish first when it has usable text. Only the caller updates history.
   static func extract(_ data: Data) async throws -> String {
-    try await firstResult { fast in try read(data, fast: fast) }
+    try await firstResult { fast in try await read(data, fast: fast) }
   }
+
   static func firstResult(
-    delay: Duration = .seconds(6), read: @escaping @Sendable (Bool) throws -> String
+    delay: Duration = .milliseconds(900), read: @escaping @Sendable (Bool) async throws -> String
   ) async throws -> String {
-    let stream = AsyncStream<Result<String, Error>> { continuation in
-      let primary = Task.detached(priority: .userInitiated) {
-        continuation.yield(Result { try read(false) })
+    let (stream, events) = AsyncStream<Result<String, Error>?>.makeStream()
+    func start(_ fast: Bool) -> Task<Void, Never> {
+      Task.detached(priority: .userInitiated) {
+        do { events.yield(.success(try await read(fast))) }
+        catch { events.yield(.failure(error)) }
       }
-      let fallback = Task.detached(priority: .userInitiated) {
-        do { try await Task.sleep(for: delay) } catch { return }
-        guard !Task.isCancelled else { return }
-        continuation.yield(Result { try read(true) })
-      }
-      continuation.onTermination = { _ in
-        primary.cancel()
-        fallback.cancel()
-      }
+    }
+    let primary = start(false)
+    let timeout = Task {
+      do { try await Task.sleep(for: delay) } catch { return }
+      events.yield(nil)
+    }
+    var fallback: Task<Void, Never>?
+    defer {
+      events.finish()
+      timeout.cancel()
+      primary.cancel()
+      fallback?.cancel()
     }
     var lastError: Error?
     var received = 0
-    for await result in stream {
+    for await event in stream {
       try Task.checkCancellation()
-      switch result {
-      case .success(let value): if !value.isEmpty { return value }
-      case .failure(let error): lastError = error
+      if let result = event {
+        switch result {
+        case .success(let value): if !value.isEmpty { return value }
+        case .failure(let error): lastError = error
+        }
+        received += 1
+        if received == 2 { break }
       }
-      received += 1
-      if received == 2 { break }
+      if fallback == nil { fallback = start(true) }
     }
     try Task.checkCancellation()
     if let lastError { throw lastError }

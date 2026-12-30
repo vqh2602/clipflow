@@ -4,6 +4,8 @@ struct NotchClipboard: View {
   @ObservedObject var store: Store
   let paste: (Clip) -> Void
   @State private var filter = QuickFilter()
+  @Namespace private var chipSelection
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var query = ""
   @State private var matches = QuickSearchResults()
   @Environment(\.colorScheme) private var scheme
@@ -29,9 +31,10 @@ struct NotchClipboard: View {
             chip(.all, "square.grid.2x2", AppLanguage.text("all"))
             chip(.pinned, "pin.fill", AppLanguage.text("pinned"))
             ForEach(store.library.orderedFolders, id: \.self) { name in
-              chip(.folder(name), "folder", Library.display(name))
+              chip(.folder(name), store.library.folderIcon(name), Library.display(name))
             }
           }
+          .animation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0.12), value: filter.section)
           .background { QuickScrollTarget(area: .categories) }
         }
       }.font(.caption)
@@ -70,11 +73,16 @@ struct NotchClipboard: View {
     return Button {
       filter.select(section)
     } label: {
-      Label(title, systemImage: icon).padding(.horizontal, 9).frame(height: 26)
+      Label { Text(verbatim: title) } icon: { CollectionGlyph(icon: icon, tint: selected ? accent.foreground : accent.background) }.padding(.horizontal, 9).frame(height: 26)
         .foregroundStyle(selected ? accent.foreground : ClipboardColors(scheme: scheme).text)
-        .background(
-          selected ? accent.background : Color.primary.opacity(0.1), in: Capsule())
-    }.buttonStyle(.plain).help(Text(verbatim: title))
+        .background {
+          if selected {
+            Capsule().fill(accent.background).matchedGeometryEffect(id: "filter", in: chipSelection)
+          } else {
+            Capsule().fill(.primary.opacity(0.1))
+          }
+        }
+    }.buttonStyle(NotchPress()).help(Text(verbatim: title))
       .accessibilityAddTraits(selected ? .isSelected : [])
   }
 }
@@ -91,7 +99,12 @@ private struct NotchCard: View {
       VStack(alignment: .leading, spacing: 6) {
         Group {
           if let data = item.image {
-            ClipboardThumbnail(data: data, imageKey: item.imageKey)
+            VStack(spacing: 4) {
+              ClipboardThumbnail(data: data, imageKey: item.imageKey)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+              PreviewAddress(item: item, terms: search.terms, compact: true)
+                .padding(.horizontal, 6).layoutPriority(1)
+            }
           } else if item.kind == "color", let swatch = Swatch.parse(item.content) {
             swatch.color.overlay(
               Text(ClipboardSearchHighlight.text(item.content, terms: search.terms, scheme: scheme))
@@ -99,10 +112,7 @@ private struct NotchCard: View {
                 .padding(4).background(.black.opacity(0.6), in: Capsule())
             )
           } else if item.linkURL != nil {
-            LinkThumbnail(item: item) {
-              Text(ClipboardSearchHighlight.text(item.cardText, terms: search.terms, scheme: scheme))
-                .lineLimit(4).padding(7)
-            }
+            LinkThumbnail(item: item, terms: search.terms, compact: true).padding(6)
           } else if item.kind == "file" {
             FileCard(item: item, compact: true, searchTerms: search.terms)
           } else {
@@ -135,8 +145,10 @@ private struct NotchCard: View {
         .background(.primary.opacity(hover ? 0.24 : 0.10), in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(.primary.opacity(hover ? 0.4 : 0.13)))
         .contentShape(Rectangle())
-    }.buttonStyle(.plain).onHover { inside in
-      withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) { hover = inside }
+    }.buttonStyle(.plain)
+    .offset(y: hover && !reduceMotion ? -2 : 0)
+    .onHover { inside in
+      withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.16)) { hover = inside }
     }
     .onDrag { ClipboardDrag.externalProvider(for: item) }
     .help("copy_and_paste")

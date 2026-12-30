@@ -105,8 +105,11 @@ extension Clip {
     return [info?.title, info?.siteName, info?.description, metadata["ocrText"] as? String]
       .compactMap { $0 }.joined(separator: " ")
   }
-  var linkURL: URL? {
-    guard kind == "url" else { return nil }
+  var linkURL: URL? { kind == "url" ? previewAddress : nil }
+
+  // Image pasteboard items can include a source URL. Display it without fetching it.
+  var previewAddress: URL? {
+    guard kind == "url" || image != nil else { return nil }
     let raw = content.trimmingCharacters(in: .whitespacesAndNewlines)
     guard let url = URL(string: raw.hasPrefix("www.") ? "https://" + raw : raw),
       PreviewHTTP.allowedURL(url)

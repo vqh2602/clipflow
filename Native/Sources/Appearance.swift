@@ -8,15 +8,16 @@ extension View {
 }
 
 struct ContentEntrance: ViewModifier {
+  @Environment(\.clipboardGlass) private var glass
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var visible = false
 
   func body(content: Content) -> some View {
     content
-      .opacity(visible || reduceMotion ? 1 : 0)
-      .offset(y: visible || reduceMotion ? 0 : 6)
+      .opacity(visible || reduceMotion || glass.motion == .off ? 1 : 0)
+      .offset(y: visible || reduceMotion || glass.motion == .off ? 0 : 6)
       .onAppear {
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { visible = true }
+        withAnimation(reduceMotion ? nil : glass.animation) { visible = true }
       }
   }
 }
@@ -225,6 +226,8 @@ struct LanguagePicker: View {
 struct AppearanceSettings: View {
   @AppStorage("themeMode") var theme = "system"
   @AppStorage("accentColor") var accent = "indigo"
+  @AppStorage("notchGlass") private var notchGlass = false
+  @AppStorage("notchTransparency") private var notchTransparency = 72.0
   @AppStorage("notchBackground") private var notchBackground = "#000000"
   private var notchBackgroundColor: Binding<Color> {
     Binding(
@@ -266,7 +269,17 @@ struct AppearanceSettings: View {
         }.frame(width: 286)
       }
     }
+    GlassSettings()
     Section("Touch Notch") {
+      Toggle("glass_liquid", isOn: $notchGlass)
+      if notchGlass {
+        LabeledContent("glass_transparency") {
+          Slider(value: $notchTransparency, in: 0...100, step: 1)
+            .frame(maxWidth: 210).accessibilityLabel(Text("glass_transparency"))
+          Text(notchTransparency / 100, format: .percent.precision(.fractionLength(0)))
+            .monospacedDigit().frame(width: 52, alignment: .trailing)
+        }
+      }
       ColorPicker("notch_background", selection: notchBackgroundColor, supportsOpacity: false)
       if notchBackground != "#000000" {
         Button("notch_background_reset") { notchBackground = "#000000" }
@@ -368,5 +381,209 @@ struct Welcome: View {
     ) { _ in
       pastePermissions = .current
     }
+  }
+}
+
+// Share one set of preferences per window. Scrolling cells only paint a tint,
+// leaving the behind-window blur to the stationary panes.
+struct GlassStyle: Equatable {
+  enum Mode: String, CaseIterable { case classic, frosted, liquid }
+  enum Motion: String, CaseIterable { case off, smooth, spring }
+  var mode: Mode = .classic
+  var transparency = 0.0
+  var intensity = 1
+  var colored = false
+  var accent = "indigo"
+  var motion: Motion = .smooth
+
+  var enabled: Bool { mode != .classic && transparency > 0 }
+  var liquid: Bool { enabled && mode == .liquid }
+  var tint: Color { colored ? Palette.color(accent) : .clear }
+  var animation: Animation? {
+    switch motion {
+    case .off: nil
+    case .smooth: .smooth(duration: 0.21)
+    case .spring: .spring(duration: 0.34, bounce: 0.18)
+    }
+  }
+
+  func resolved(reduceTransparency: Bool, reduceMotion: Bool, increasedContrast: Bool) -> Self {
+    var value = self
+    value.transparency = min(1, max(0, transparency))
+    value.intensity = min(2, max(0, intensity))
+    if reduceTransparency || increasedContrast { value.mode = .classic }
+    if reduceMotion { value.motion = .off }
+    return value
+  }
+
+  var cardOpacity: Double { enabled ? 1 - transparency * 0.48 : 1 }
+  var edge: LinearGradient {
+    let strength = 0.22 + 0.13 * Double(intensity)
+    return LinearGradient(colors: [.white.opacity(strength), .white.opacity(0.06),
+                                   .white.opacity(strength * 0.55)],
+                          startPoint: .topLeading, endPoint: .bottomTrailing)
+  }
+}
+
+private struct GlassKey: EnvironmentKey {
+  static let defaultValue = GlassStyle()
+}
+extension EnvironmentValues {
+  var clipboardGlass: GlassStyle {
+    get { self[GlassKey.self] }
+    set { self[GlassKey.self] = newValue }
+  }
+}
+
+struct GlassTheme: ViewModifier {
+  @AppStorage("glassMode") private var mode = GlassStyle.Mode.liquid
+  @AppStorage("glassTransparency") private var amount = 72.0
+  @AppStorage("glassIntensity") private var intensity = 1
+  @AppStorage("glassColor") private var colored = false
+  @AppStorage("accentColor") private var accent = "indigo"
+  @AppStorage("glassMotion") private var motion = GlassStyle.Motion.smooth
+  @Environment(\.accessibilityReduceTransparency) private var solid
+  @Environment(\.accessibilityReduceMotion) private var still
+  @Environment(\.colorSchemeContrast) private var contrast
+
+  func body(content: Content) -> some View {
+    let style = GlassStyle(mode: mode, transparency: amount / 100, intensity: intensity,
+                           colored: colored, accent: accent, motion: motion)
+      .resolved(reduceTransparency: solid, reduceMotion: still, increasedContrast: contrast == .increased)
+    content.environment(\.clipboardGlass, style)
+  }
+}
+
+private struct WindowBlur: NSViewRepresentable {
+  let style: GlassStyle
+  let radius: CGFloat
+
+  func makeNSView(context: Context) -> NSVisualEffectView {
+    let view = NSVisualEffectView()
+    view.blendingMode = .behindWindow
+    view.state = .active
+    view.wantsLayer = true
+    view.layer?.masksToBounds = true
+    view.layer?.cornerCurve = .continuous
+    return view
+  }
+
+  func updateNSView(_ view: NSVisualEffectView, context: Context) {
+    if style.mode == .frosted {
+      view.material = style.intensity == 2 ? .windowBackground : .popover
+    } else {
+      view.material = style.intensity == 0 ? .menu : style.intensity == 1 ? .sidebar : .underWindowBackground
+    }
+    view.layer?.cornerRadius = radius
+  }
+}
+
+struct GlassPane: View {
+  @Environment(\.clipboardGlass) private var style
+  @Environment(\.colorScheme) private var scheme
+  var radius: CGFloat = 0
+  var reading = false
+  var fallback: Color = .clear
+
+  var body: some View {
+    if style.enabled {
+      let strength = Double(style.intensity)
+      let opacity = style.transparency * (reading ? 0.34 : style.liquid ? 0.94 : 0.66)
+      ZStack {
+        WindowBlur(style: style, radius: radius)
+        ClipboardColors(scheme: scheme).panel.opacity(1 - opacity)
+        LinearGradient(colors: [style.tint.opacity(0.08 + strength * 0.04), .clear,
+                                style.tint.opacity(0.035)], startPoint: .topLeading, endPoint: .bottomTrailing)
+          .opacity(style.transparency)
+        if style.liquid {
+          LinearGradient(colors: [.white.opacity(0.055 + strength * 0.034), .clear, .clear],
+                         startPoint: .topLeading, endPoint: .bottomTrailing)
+            .opacity(style.transparency)
+        }
+      }.allowsHitTesting(false)
+    } else {
+      fallback
+    }
+  }
+}
+
+struct GlassControl: View {
+  @Environment(\.clipboardGlass) private var style
+  var focused = false
+  var body: some View {
+    if style.enabled {
+      let tint = style.tint.opacity(0.07 + Double(style.intensity) * 0.05)
+      Group {
+        if #available(macOS 26.0, *), style.liquid {
+          Color.clear.glassEffect(.regular.tint(tint), in: Capsule())
+        } else {
+          Capsule().fill(.thinMaterial).overlay(Capsule().fill(tint))
+        }
+      }
+      .overlay {
+        Capsule().strokeBorder(style.edge, lineWidth: 1)
+        Capsule().strokeBorder(Palette.color(style.accent).opacity(focused ? 0.75 : 0), lineWidth: 1.5)
+      }
+      .animation(style.animation, value: focused)
+      .allowsHitTesting(false)
+    }
+  }
+}
+
+private struct GlassSettings: View {
+  @AppStorage("glassMode") private var mode = GlassStyle.Mode.liquid
+  @AppStorage("glassTransparency") private var amount = 72.0
+  @AppStorage("glassIntensity") private var intensity = 1
+  @AppStorage("glassColor") private var colored = false
+  @AppStorage("glassMotion") private var motion = GlassStyle.Motion.smooth
+  @Environment(\.accessibilityReduceTransparency) private var solid
+  @Environment(\.accessibilityReduceMotion) private var still
+  @Environment(\.colorSchemeContrast) private var contrast
+  var body: some View {
+    Section("glass_windows") {
+      Picker("glass_style", selection: $mode) {
+        ForEach(GlassStyle.Mode.allCases, id: \.self) { value in
+          Text(LocalizedStringKey("glass_" + value.rawValue)).tag(value)
+        }
+      }
+      if mode != .classic {
+        if solid || contrast == .increased {
+          Text("glass_accessibility").font(.caption).foregroundStyle(.secondary)
+        } else {
+          LabeledContent("glass_transparency") {
+            Slider(value: $amount, in: 0...100, step: 1)
+              .frame(maxWidth: 210).accessibilityLabel(Text("glass_transparency"))
+            Text(amount / 100, format: .percent.precision(.fractionLength(0)))
+              .monospacedDigit().frame(width: 52, alignment: .trailing)
+          }
+          Picker("glass_intensity", selection: $intensity) {
+            Text("glass_soft").tag(0)
+            Text("glass_medium").tag(1)
+            Text("glass_strong").tag(2)
+          }.pickerStyle(.segmented)
+          Picker("glass_tint", selection: $colored) {
+            Text("glass_auto").tag(false)
+            Text("glass_accent").tag(true)
+          }.pickerStyle(.segmented)
+        }
+      }
+      Picker("glass_motion", selection: $motion) {
+        ForEach(GlassStyle.Motion.allCases, id: \.self) { value in
+          Text(LocalizedStringKey("glass_" + value.rawValue)).tag(value)
+        }
+      }.pickerStyle(.segmented).disabled(still)
+    }
+  }
+}
+
+struct ClipboardToolStyle: ButtonStyle {
+  @Environment(\.clipboardGlass) private var glass
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .frame(minWidth: 27, minHeight: 28)
+      .background(.primary.opacity(configuration.isPressed ? 0.14 : 0), in: Capsule())
+      .contentShape(Rectangle())
+      .scaleEffect(configuration.isPressed && glass.motion != .off ? 0.92 : 1)
+      .animation(glass.animation, value: configuration.isPressed)
   }
 }

@@ -102,12 +102,29 @@ extension Store {
   }
 }
 
+struct TextFormatMenu: View {
+  let store: Store
+  let item: Clip
+
+  var body: some View {
+    Menu("text_transform", systemImage: "arrow.triangle.2.circlepath") {
+      ForEach(Transform.menuGroups.indices, id: \.self) { index in
+        if index > 0 { Divider() }
+        ForEach(Transform.menuGroups[index], id: \.self) { op in
+          Button(LocalizedStringKey(op.rawValue)) { store.copyResult(op.apply(item.content)) }
+        }
+      }
+    }.help("text_transform")
+  }
+}
+
 struct Actions: View {
   @ObservedObject var store: Store
   let item: Clip
   var finish: ((Clip?) -> Void)? = nil
   var confirmRemoval: ((Clip) -> Void)? = nil
   @AppStorage("aiEnabled") var aiEnabled = true
+  @AppStorage("accentColor") private var collectionAccent = "indigo"
   var body: some View {
     if let url = item.openable {
       Button("open_link", systemImage: "arrow.up.right.square") {
@@ -131,14 +148,7 @@ struct Actions: View {
         ForEach(swatch.formats, id: \.self) { value in Button(value) { store.copyResult(value) } }
       }.help("convert_color")
     } else if item.kind != "file", item.kind != "image", item.plainCopy != nil {
-      Menu("text_transform", systemImage: "arrow.triangle.2.circlepath") {
-        ForEach(Transform.menuGroups.indices, id: \.self) { index in
-          if index > 0 { Divider() }
-          ForEach(Transform.menuGroups[index], id: \.self) { op in
-            Button(LocalizedStringKey(op.rawValue)) { store.copyResult(op.apply(item.content)) }
-          }
-        }
-      }.help("text_transform")
+      TextFormatMenu(store: store, item: item)
     }
     if item.kind == "url" {
       Button("link_cleaner", systemImage: "wand.and.stars") {
@@ -149,6 +159,7 @@ struct Actions: View {
       .help("edit_clipboard")
     let noteAction = LocalizedStringKey(item.note.isEmpty ? "add_note" : "edit_note")
     Button(noteAction, systemImage: "note.text") { store.request(.note, for: item) }.help(noteAction)
+    FileUploadButton(store: store, item: item)
     if item.image != nil {
       Button("extract_ocr", systemImage: "text.viewfinder") { store.recognize(item) }.disabled(
         store.recognizing.contains(item.id)).help("extract_ocr")
@@ -180,9 +191,7 @@ struct Actions: View {
     } else {
       Menu("add_to_collection", systemImage: "folder.badge.plus") {
         ForEach(store.library.orderedFolders, id: \.self) { name in
-          Toggle(
-            Library.display(name),
-            isOn: Binding(
+          Toggle(isOn: Binding(
               get: {
                 store.library.clips.first(where: { $0.id == item.id })?.folders.contains(name)
                   == true
@@ -195,7 +204,11 @@ struct Actions: View {
                 {
                   store.modify(current) { $0.folders.remove(name) }
                 }
-              }))
+              })) {
+            Label { Text(verbatim: Library.display(name)) } icon: {
+              CollectionGlyph(icon: store.library.folderIcon(name), tint: Palette.color(collectionAccent))
+            }
+          }
         }
         if store.library.vault != nil {
           if !store.library.folders.isEmpty { Divider() }

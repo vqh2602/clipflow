@@ -105,7 +105,9 @@ enum ChatText {
       Use source for "from Safari", excludedSource for "except Safari", pinned:false for unpinned.
       For a subset of previous results use showResult with filters, never invent a time window.
       To compare the first N results use explainResult with limit N. For extracting links from
-      one result use extractResult with ordinal. Arithmetic and grouping require analyze.
+      one result use extractResult with ordinal. Use analyze for totals or grouping over clipboard items.
+      Use chat for self-contained arithmetic, greetings, general knowledge and writing requests.
+      Do not search history unless the user wants to retrieve clipboard items.
       Never infer a kind, pinned status, count or exact words from a general subject.
       Examples:
       "Tìm clipboard về hợp đồng" -> {"operation":"search","topic":"hợp đồng"}
@@ -626,8 +628,17 @@ struct Assistant: View {
     let question = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !question.isEmpty, !chat.busy, chat.pending == nil else { return }
     prompt = ""
-    let selected = contextClip
-    let source = contextText
+    chat.submit(question, store: store, models: models, mode: mode, context: context,
+                selected: contextClip, source: contextText, includeHistory: includeHistory)
+  }
+}
+
+extension Conversation {
+  func submit(
+    _ question: String, store: Store, models: ModelManager, mode: String, context: Int,
+    selected: Clip? = nil, source: String = "", includeHistory: Bool = false
+  ) {
+    let chat = self
     let previous = chat.turns.filter { $0.role == "command" || $0.role == "user" }.map(\.text)
     let resultCount = chat.activeIDs.count
     let send = { (useHistory: Bool) in

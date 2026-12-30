@@ -86,6 +86,7 @@ import UniformTypeIdentifiers
       change = board.changeCount
     }
   }
+  let transfers = TransferCenter()
   private let board: NSPasteboard
   var clipboardRevision: Int { board.changeCount }
   private var change = 0
@@ -171,7 +172,8 @@ import UniformTypeIdentifiers
       library = next
       if let selected, !next.clips.contains(where: { $0.id == selected }) { self.selected = nil }
       if let folder, !next.folders.contains(folder) { self.folder = nil }
-      if !remote && (old.folders != next.folders || old.folderSortOrders != next.folderSortOrders) {
+      if !remote && (old.folders != next.folders || old.folderSortOrders != next.folderSortOrders
+        || old.folderIcons != next.folderIcons) {
         sharing.foldersChanged(old: old, new: next)
       }
       return true
@@ -308,14 +310,14 @@ import UniformTypeIdentifiers
     }
     return true
   }
-  @discardableResult func writeClipboard(_ item: Clip) -> Bool {
+  private func pasteboardObjects(_ item: Clip) -> [NSPasteboardWriting]? {
     let objects: [NSPasteboardWriting]
     if item.kind == "image" || item.image != nil {
       guard let bytes = item.image, let metadata = PictureMetadata(bytes),
         let image = NSImage(data: bytes)
       else {
         message = AppLanguage.text("image_not_found")
-        return false
+        return nil
       }
       let payload = NSPasteboardItem()
       var wroteImage = false
@@ -329,14 +331,14 @@ import UniformTypeIdentifiers
       }
       guard wroteImage else {
         message = AppLanguage.text("copy_failed")
-        return false
+        return nil
       }
       if item.content != "Image",
         !item.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       {
         guard payload.setString(item.content, forType: .string) else {
           message = AppLanguage.text("copy_failed")
-          return false
+          return nil
         }
       }
       objects = [payload]
@@ -348,7 +350,7 @@ import UniformTypeIdentifiers
           !payloads.isEmpty || payload.setString(item.content, forType: .string)
         else {
           message = AppLanguage.text("copy_failed")
-          return false
+          return nil
         }
         payloads.append(payload)
       }
@@ -357,10 +359,46 @@ import UniformTypeIdentifiers
       let value = NSPasteboardItem()
       guard value.setString(item.content, forType: .string) else {
         message = AppLanguage.text("copy_failed")
-        return false
+        return nil
       }
       objects = [value]
     }
+    return objects
+  }
+
+  @discardableResult func writeClipboard(_ item: Clip) -> Bool {
+    guard let objects = pasteboardObjects(item) else { return false }
+    return writeObjects(objects)
+  }
+
+  @discardableResult func transferSelection(_ items: [Clip], paste: Bool) -> Bool {
+    guard !items.isEmpty else { return false }
+    let target = pasteTarget
+    var objects: [NSPasteboardWriting] = []
+    var lines = [String]()
+    func flushText() -> Bool {
+      guard !lines.isEmpty else { return true }
+      let text = Clip(content: lines.joined(separator: "\n"), kind: "text")
+      guard let payload = pasteboardObjects(text) else { return false }
+      objects += payload
+      lines.removeAll()
+      return true
+    }
+    for item in items {
+      if item.image != nil || item.kind == "image" || item.kind == "file" {
+        guard flushText(), let payload = pasteboardObjects(item) else { return false }
+        objects += payload
+      } else {
+        lines.append(item.content)
+      }
+    }
+    guard flushText(), writeObjects(objects) else { return false }
+    if paste { sendPaste(to: target) }
+    else { showNotice(AppLanguage.text("copied")) }
+    return true
+  }
+
+  private func writeObjects(_ objects: [NSPasteboardWriting]) -> Bool {
     board.clearContents()
     let success = board.writeObjects(objects)
     change = board.changeCount
@@ -398,8 +436,7 @@ import UniformTypeIdentifiers
     else { return }
     defer { recognizing.remove(clip.id) }
     if let text = current.ocrText {
-      writeClipboard(Clip(content: text, kind: "text"))
-      message = AppLanguage.text("copied")
+      if writeClipboard(Clip(content: text, kind: "text")) { showNotice(AppLanguage.text("copied")) }
       return
     }
     do {
@@ -427,7 +464,7 @@ import UniformTypeIdentifiers
         message = AppLanguage.text("ocr_preserved")
         return
       }
-      writeClipboard(result)
+      guard writeClipboard(result) else { return }
       if accepted, sharing.active,
         let stored = library.clips.first(where: {
           $0.hasSameClipboardContent(as: result)
@@ -435,7 +472,7 @@ import UniformTypeIdentifiers
       {
         sharing.broadcast(stored)
       }
-      message = AppLanguage.text(accepted ? "ocr_success" : "copied")
+      showNotice(AppLanguage.text(accepted ? "ocr_success" : "copied"))
     } catch { message = error.localizedDescription }
   }
   private var panel: NSPanel?
@@ -595,12 +632,13 @@ import UniformTypeIdentifiers
           self?.query = ""
           self?.paste(item, to: target)
         }
-      }.modifier(Appearance()))
+      }.modifier(GlassTheme()).modifier(Appearance()))
     content.sizingOptions = []
     p.contentView = content
     panel = p
     p.presentedAt = Date()
     let animated = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      && UserDefaults.standard.string(forKey: "glassMotion") != "off"
     if animated { p.alphaValue = 0 }
     p.orderFrontRegardless()
     p.makeKey()

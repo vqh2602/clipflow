@@ -113,9 +113,11 @@ final class SyncTests: XCTestCase {
         && sender.pending[outbound.id]?.message == nil
     }
     XCTAssertEqual(b.library.folders, ["Projects"])
-    XCTAssertTrue(a.createCollection("Work"))
+    XCTAssertTrue(a.createCollection("Work", icon: "briefcase"))
     XCTAssertNotEqual(a.library.folderID("Work"), stableID)
-    try await waitFor { b.library.folders.contains("Work") }
+    try await waitFor { b.library.folderIcon("Work") == "briefcase" }
+    XCTAssertTrue(a.update { $0.setFolderIcon("🚀", for: "Work") })
+    try await waitFor { b.library.folderIcon("Work") == "🚀" }
     XCTAssertTrue(a.update { $0.changeFolder("Projects", to: nil) })
     try await waitFor { !b.library.folders.contains("Projects") }
     XCTAssertTrue(b.library.folders.contains("Work"))

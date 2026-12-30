@@ -15,6 +15,21 @@ extension Library {
   }
   func folderID(_ name: String) -> String { folderIDs?[name] ?? SharedClip.folderID(name) }
 
+  func folderIcon(_ name: String) -> String {
+    guard let value = folderIcons?[name], CollectionIcon.valid(value) else { return "folder" }
+    return value
+  }
+
+  mutating func setFolderIcon(_ icon: String, for name: String) {
+    guard folders.contains(name), CollectionIcon.valid(icon) else { return }
+    if icon == "folder" {
+      folderIcons?.removeValue(forKey: name)
+    } else {
+      if folderIcons == nil { folderIcons = [:] }
+      folderIcons?[name] = icon
+    }
+  }
+
   func folderSortOrder(_ name: String) -> Int { folderSortOrders?[name] ?? 0 }
 
   mutating func setFolderSortOrder(_ order: Int, for name: String) {
@@ -38,9 +53,11 @@ extension Library {
     let priorID = folderID(old)
     guard folders.remove(old) != nil else { return }
     folderIDs?.removeValue(forKey: old)
+    let icon = folderIcons?.removeValue(forKey: old)
     let order = folderSortOrders?.removeValue(forKey: old)
     if let new {
       let isNew = folders.insert(new).inserted
+      if isNew, let icon { setFolderIcon(icon, for: new) }
       if isNew, let order { folderSortOrders?[new] = order }
       if preserveID {
         if folderIDs == nil { folderIDs = [:] }
@@ -81,7 +98,8 @@ enum ClipboardDrag {
 }
 
 extension Store {
-  func createCollection(_ rawName: String) -> Bool {
+  func createCollection(_ rawName: String, icon: String = "folder") -> Bool {
+    guard CollectionIcon.valid(icon) else { return false }
     let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !name.isEmpty, name.utf16.count <= 200, !library.folders.contains(name) else {
       return false
@@ -94,6 +112,7 @@ extension Store {
       if $0.folderIDs == nil { $0.folderIDs = [:] }
       $0.folderIDs?[name] = id
       $0.folders.insert(name)
+      $0.setFolderIcon(icon, for: name)
       let lastOrder = $0.folderSortOrders?.values.max() ?? 0
       $0.setFolderSortOrder(lastOrder < Int.max ? lastOrder + 1 : lastOrder, for: name)
     }
@@ -153,9 +172,11 @@ extension Store {
 }
 
 struct HistorySidebar: View {
+  @Environment(\.clipboardGlass) private var glass
   @ObservedObject var store: Store
   @Binding var adding: Bool
   @Binding var vault: Bool
+  @State private var iconTarget: String?
   @State private var editing: String?
   @State private var removing: String?
   @State private var replacement = ""
@@ -174,11 +195,22 @@ struct HistorySidebar: View {
             store.filter = key
             store.typeFilters.removeAll()
           } label: {
-            Label(LocalizedStringKey(Clip.title(key)), systemImage: Clip.symbol(key)).frame(
+            Label {
+              Text(LocalizedStringKey(Clip.title(key)))
+            } icon: {
+              Image(systemName: Clip.symbol(key)).foregroundStyle(Palette.color(accent))
+            }.frame(
               maxWidth: .infinity, alignment: .leading
-            ).foregroundStyle(colors.text).padding(7).contentShape(Rectangle()).background(
-              selected ? Palette.color(accent).opacity(0.16) : .clear,
-              in: RoundedRectangle(cornerRadius: 8))
+            ).foregroundStyle(colors.text).padding(7).contentShape(Rectangle())
+              .background {
+                if selected {
+                  if glass.enabled {
+                    GlassControl().overlay(Capsule().fill(Palette.color(accent).opacity(0.14)))
+                  } else {
+                    RoundedRectangle(cornerRadius: 8).fill(Palette.color(accent).opacity(0.16))
+                  }
+                }
+              }
           }.buttonStyle(.plain).help(LocalizedStringKey(Clip.title(key)))
         }
       }
@@ -208,10 +240,13 @@ struct HistorySidebar: View {
               store.typeFilters.removeAll()
             } label: {
               HStack {
-                Label(
-                  Library.display(name),
-                  systemImage: store.folder == name ? "folder.fill" : "folder"
-                ).lineLimit(1)
+                Label {
+                  Text(verbatim: Library.display(name))
+                } icon: {
+                  CollectionGlyph(icon: store.library.folderIcon(name))
+                    .foregroundStyle(Palette.color(accent))
+                    .symbolVariant(store.folder == name ? .fill : .none)
+                }.lineLimit(1)
                 Spacer()
                 Text(String(store.historyCount(in: name)))
                   .font(.caption).foregroundStyle(colors.secondaryText)
@@ -251,7 +286,13 @@ struct HistorySidebar: View {
           .secondary)
       }.frame(maxWidth: .infinity, alignment: .leading).padding()
     }
+    .tint(Palette.color(accent))
+    .scrollContentBackground(glass.enabled ? .hidden : .automatic)
+    .background { if glass.enabled { GlassPane().ignoresSafeArea() } }
     .navigationSplitViewColumnWidth(min: 165, ideal: 205, max: 290)
+    .sheet(isPresented: Binding(get: { iconTarget != nil }, set: { if !$0 { iconTarget = nil } })) {
+      if let name = iconTarget { CollectionEditor(store: store, existing: name) }
+    }
     .alert(
       "rename_collection",
       isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } }),
@@ -274,6 +315,7 @@ struct HistorySidebar: View {
   }
 
   @ViewBuilder private func collectionActions(_ name: String) -> some View {
+    Button("collection_icon", systemImage: "square.grid.3x3") { iconTarget = name }
     Button("rename", systemImage: "pencil") {
       replacement = name
       editing = name
@@ -284,6 +326,7 @@ struct HistorySidebar: View {
 
 }
 struct HistoryListCard: View {
+  @Environment(\.clipboardGlass) private var glass
   let item: Clip
   let selected: Bool
   let accent: Color
@@ -323,6 +366,7 @@ struct HistoryListCard: View {
             .overlay { thumbnailShape.strokeBorder(colors.border).allowsHitTesting(false) }
             .accessibilityHidden(true)
           VStack(alignment: .leading, spacing: 4) {
+            PreviewAddress(item: item)
             if let metadata = item.displayMetadata {
               Text(verbatim: metadata).lineLimit(1).font(.system(size: 12, weight: .medium))
             }
@@ -337,13 +381,20 @@ struct HistoryListCard: View {
                 RoundedRectangle(cornerRadius: 4).strokeBorder(colors.border)
               }.accessibilityHidden(true)
           }
-          Text(verbatim: item.cardText)
-            .font(
-              .system(size: 13, weight: .medium,
-                      design: ["code", "json"].contains(item.kind) ? .monospaced : .default)
-            )
-            .lineSpacing(2).lineLimit(2)
-            .foregroundStyle(item.kind == "url" ? colors.link : colors.text)
+          if let url = item.linkURL, let info = item.preview {
+            VStack(alignment: .leading, spacing: 3) {
+              Text(verbatim: info.display(url)).fontWeight(.medium).lineLimit(1)
+              PreviewAddress(item: item)
+            }
+          } else {
+            Text(verbatim: item.cardText)
+              .font(
+                .system(size: 13, weight: .medium,
+                        design: ["code", "json"].contains(item.kind) ? .monospaced : .default)
+              )
+              .lineSpacing(2).lineLimit(2)
+              .foregroundStyle(item.kind == "url" ? colors.link : colors.text)
+          }
         }
         if item.kind == "text", let result = Calculator.evaluate(item.content) {
           CalculationResultLabel(result: result)
@@ -355,14 +406,17 @@ struct HistoryListCard: View {
     .padding(.horizontal, 10).padding(.vertical, 8)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background {
-      shape.fill(colors.card).overlay {
+      shape.fill(colors.card.opacity(glass.cardOpacity)).overlay {
         if selected { shape.fill(accent.opacity(0.10)) }
       }
     }
     .overlay {
-      shape.strokeBorder(selected ? accent : colors.border, lineWidth: selected ? 1.5 : 1)
+      let stroke = glass.enabled && !selected ? AnyShapeStyle(glass.edge) : AnyShapeStyle(selected ? accent : colors.border)
+      shape.strokeBorder(stroke, lineWidth: selected ? 1.5 : 1)
         .allowsHitTesting(false)
     }
+    .shadow(color: glass.enabled && selected ? accent.opacity(0.14) : .clear, radius: 5, y: 2)
+    .animation(glass.enabled ? glass.animation : nil, value: selected)
     .contentShape(shape)
   }
 
@@ -467,6 +521,7 @@ struct DetailMetadata: View {
 }
 
 struct CalculationResultLabel: View {
+  @AppStorage("accentColor") private var accentKey = "indigo"
   let result: String
 
   var body: some View {
@@ -478,7 +533,7 @@ struct CalculationResultLabel: View {
     .lineLimit(1)
     .padding(.horizontal, 8)
     .padding(.vertical, 4)
-    .background(Color.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 7))
+    .background(Palette.color(accentKey).opacity(0.09), in: RoundedRectangle(cornerRadius: 7))
   }
 }
 
@@ -505,19 +560,23 @@ struct FilterMenu: View {
       }
     } label: {
       Image(systemName: icon)
+        .symbolRenderingMode(.monochrome)
         .font(.system(size: 13, weight: .semibold))
-        .foregroundStyle(active ? accent.foreground : .secondary)
+        .foregroundStyle(active ? accent.foreground : accent.background)
         .frame(width: 27, height: 27)
-        .background(active ? accent.background : .clear, in: RoundedRectangle(cornerRadius: 7))
+        .background(active ? accent.background : .clear, in: Circle())
     }
     .menuStyle(.borderlessButton).menuIndicator(compact ? .hidden : .visible).fixedSize()
-    .frame(width: compact ? 32 : nil, height: compact ? 36 : nil)
+    .frame(width: compact ? 36 : nil, height: compact ? 36 : nil)
+    .tint(active ? accent.foreground : accent.background)
+    .background { if compact { GlassControl() } }
     .accessibilityLabel(Text("filter_by_type"))
     .accessibilityValue(Text(active ? "filter_active" : "all_types"))
     .help(Text(active ? "filter_active" : "filter_by_type"))
   }
 }
 struct SyntaxField: View {
+  @Environment(\.clipboardGlass) private var glass
   @Binding var query: String
   var focused: FocusState<Bool>.Binding
   let sources: [String]
@@ -537,7 +596,10 @@ struct SyntaxField: View {
           }.buttonStyle(.plain).iconHint("clear_search")
         }
       }.padding(.horizontal, compact ? 11 : 7).frame(minHeight: compact ? 36 : 30)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: compact ? 11 : 8))
+        .background {
+          if glass.enabled { GlassControl(focused: focused.wrappedValue) }
+          else { RoundedRectangle(cornerRadius: compact ? 11 : 8).fill(.quaternary) }
+        }
       if focused.wrappedValue && (!compact || !query.isEmpty) && !options.isEmpty {
         ScrollView(.horizontal, showsIndicators: false) {
           HStack {
@@ -677,5 +739,169 @@ extension Store {
     guard update({ $0.clips.removeAll { $0.id == expected.id } }) else { return false }
     if selected == expected.id { selected = nil }
     return true
+  }
+}
+
+enum CollectionIcon {
+  static let symbols = [
+    "folder", "tray.full", "archivebox", "bookmark", "star", "heart", "flag", "pin",
+    "briefcase", "person", "person.2", "house", "graduationcap", "book", "doc.text", "note.text",
+    "chevron.left.forwardslash.chevron.right", "terminal", "curlybraces", "cpu", "desktopcomputer",
+    "iphone", "link", "globe", "bubble.left", "envelope", "phone", "calendar", "clock",
+    "checkmark.circle", "list.bullet", "lightbulb", "photo", "camera", "film", "music.note",
+    "paintbrush", "paintpalette", "pencil", "sparkles", "bolt", "flame", "leaf", "airplane",
+    "cart", "creditcard", "gift", "gamecontroller",
+  ]
+
+  static func isEmoji(_ value: String) -> Bool {
+    guard value.utf8.count <= 64, value.count == 1, let first = value.unicodeScalars.first else {
+      return false
+    }
+    return first.properties.isEmojiPresentation
+      || (first.properties.isEmoji && (first.value > 127 || value.unicodeScalars.contains("\u{FE0F}")))
+  }
+
+  static func valid(_ value: String) -> Bool {
+    value.utf8.count <= 64 && (symbols.contains(value) || isEmoji(value))
+  }
+}
+
+struct CollectionGlyph: View {
+  let icon: String
+  var tint: Color? = nil
+  var body: some View {
+    if CollectionIcon.isEmoji(icon) {
+      Text(verbatim: icon)
+    } else if let tint {
+      Image(systemName: icon).symbolRenderingMode(.monochrome).foregroundStyle(tint)
+    } else {
+      Image(systemName: icon)
+    }
+  }
+}
+
+struct CollectionEditor: View {
+  @AppStorage("accentColor") private var accentKey = "indigo"
+  private var accent: Color { Palette.color(accentKey) }
+  @ObservedObject var store: Store
+  let existing: String?
+  @Environment(\.dismiss) private var dismiss
+  @State private var title = ""
+  @State private var symbol: String
+  @State private var emoji: String
+  @FocusState private var field: Field?
+  private enum Field { case title, emoji }
+
+  init(store: Store, existing: String? = nil) {
+    self.store = store
+    self.existing = existing
+    let icon = existing.map { store.library.folderIcon($0) } ?? "folder"
+    _symbol = State(initialValue: CollectionIcon.isEmoji(icon) ? "folder" : icon)
+    _emoji = State(initialValue: CollectionIcon.isEmoji(icon) ? icon : "")
+  }
+
+  private var icon: String { emoji.isEmpty ? symbol : emoji }
+  private var validInput: Bool { emoji.isEmpty || CollectionIcon.isEmoji(emoji) }
+  private var name: String { existing ?? title.trimmingCharacters(in: .whitespacesAndNewlines) }
+  private var duplicate: Bool { existing == nil && store.library.folders.contains(name) }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      HStack(spacing: 12) {
+        CollectionGlyph(icon: validInput ? icon : "folder")
+          .font(.system(size: 25, weight: .medium)).foregroundStyle(accent)
+          .frame(width: 50, height: 50)
+          .background(accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+        VStack(alignment: .leading, spacing: 5) {
+          Text(existing == nil ? LocalizedStringKey("new_collection") : "collection_icon")
+            .font(.headline)
+          if let existing {
+            Text(verbatim: Library.display(existing)).lineLimit(1).foregroundStyle(.secondary)
+          } else {
+            TextField("collection_name", text: $title).focused($field, equals: .title)
+              .textFieldStyle(.roundedBorder).controlSize(.large)
+          }
+        }
+        Spacer(minLength: 0)
+      }
+      if duplicate { Text("collection_duplicate").font(.caption).foregroundStyle(.red) }
+      LazyVGrid(columns: Array(repeating: GridItem(.fixed(39), spacing: 6), count: 8), spacing: 6) {
+        ForEach(CollectionIcon.symbols, id: \.self) { value in
+          let selected = value == icon
+          Button {
+            symbol = value
+            emoji = ""
+          } label: {
+            Image(systemName: value).font(.system(size: 17, weight: .medium))
+              .foregroundStyle(selected ? accent : .primary)
+              .frame(width: 39, height: 36)
+              .background(selected ? accent.opacity(0.15) : Color.primary.opacity(0.05),
+                          in: RoundedRectangle(cornerRadius: 9))
+              .overlay {
+                RoundedRectangle(cornerRadius: 9).strokeBorder(selected ? accent : .clear)
+              }
+              .contentShape(Rectangle())
+          }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+        }
+      }
+      HStack {
+        TextField("collection_emoji", text: $emoji).focused($field, equals: .emoji)
+          .textFieldStyle(.roundedBorder).controlSize(.large)
+        Button {
+          field = .emoji
+          DispatchQueue.main.async { NSApp.orderFrontCharacterPalette(nil) }
+        } label: {
+          Label("Emoji", systemImage: "face.smiling")
+        }
+      }
+      if !validInput {
+        Text("collection_emoji_invalid").font(.caption).foregroundStyle(.red)
+      }
+      Divider()
+      HStack {
+        Spacer()
+        Button("cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+        Button(existing == nil ? LocalizedStringKey("create") : "save") {
+          let saved: Bool
+          if let existing {
+            saved = store.update { $0.setFolderIcon(icon, for: existing) }
+          } else {
+            saved = store.createCollection(name, icon: icon)
+          }
+          if saved { dismiss() }
+        }.keyboardShortcut(.defaultAction)
+          .disabled(!validInput || name.isEmpty || name.utf16.count > 200 || duplicate
+            || (existing != nil && !store.library.folders.contains(name)))
+      }
+    }
+    .padding(22).frame(width: 402).tint(accent)
+    .onAppear { if existing == nil { field = .title } }
+  }
+}
+
+struct HistorySelection {
+  var ids = Set<String>()
+  var anchor: String?
+
+  mutating func choose(
+    _ id: String, modifiers: NSEvent.ModifierFlags, visible: [Clip], current: String?
+  ) {
+    let toggle = modifiers.contains(.command)
+    if ids.isEmpty, let current, visible.contains(where: { $0.id == current }) {
+      ids.insert(current)
+      anchor = current
+    }
+    if modifiers.contains(.shift),
+       let start = visible.firstIndex(where: { $0.id == anchor }),
+       let end = visible.firstIndex(where: { $0.id == id }) {
+      let range = visible[min(start, end)...max(start, end)].map(\.id)
+      if toggle { ids.formUnion(range) } else { ids = Set(range) }
+    } else if toggle && ids.remove(id) != nil {
+      anchor = visible.first { ids.contains($0.id) }?.id
+    } else {
+      if !toggle { ids.removeAll() }
+      ids.insert(id)
+      anchor = id
+    }
   }
 }

@@ -6,7 +6,7 @@ enum Translation {
     "de": "Deutsch", "fr": "Français", "es": "Español", "ru": "Русский", "it": "Italiano",
     "pt": "Português", "th": "ไทย", "id": "Indonesia", "hi": "हिन्दी",
   ]
-  static func request(text: String, target: String, source: String = "auto") throws -> URLRequest {
+  static func request(text: String, target: String, source: String = "auto", readings: Bool = false) throws -> URLRequest {
     let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !value.isEmpty, languages[target] != nil, source == "auto" || languages[source] != nil
     else { throw URLError(.badURL) }
@@ -14,6 +14,7 @@ enum Translation {
     parts.queryItems = ["client": "gtx", "sl": source, "tl": target, "dt": "t", "q": value].map {
       URLQueryItem(name: $0.key, value: $0.value)
     }
+    if readings { parts.queryItems?.append(URLQueryItem(name: "dt", value: "rm")) }
     parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(
       of: "+", with: "%2B")
     guard let url = parts.url else { throw URLError(.badURL) }

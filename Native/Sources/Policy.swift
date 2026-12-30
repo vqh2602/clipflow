@@ -266,6 +266,7 @@ struct HistoryPreferences: View {
           }
         }
       }
+      FileHostSettings()
       HostingSettings()
     }.formStyle(.grouped)
   }

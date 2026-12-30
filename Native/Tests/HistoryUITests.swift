@@ -194,7 +194,7 @@ extension HistoryUITests {
     let view = NSHostingView(
       rootView: QuickView(store: store, register: { [weak panel] in panel?.handle = $0 }) {
         picked.append($0?.content ?? "closed")
-      }.modifier(Appearance()))
+      }.environment(\.clipboardGlass, GlassStyle(mode: .liquid, transparency: 0.72)).modifier(Appearance()))
     panel.contentView = view
     panel.alphaValue = 0
     panel.orderFrontRegardless()
@@ -652,5 +652,100 @@ extension HistoryUITests {
       status: { .waiting }, paste: { pasted += 1 }, delay: .zero, timedOut: { timeouts += 1 })
     XCTAssertEqual(pasted, 1)
     XCTAssertEqual(timeouts, 1)
+  }
+}
+
+extension HistoryUITests {
+  func testGlassAccessibilityAndLimits() {
+    let style = GlassStyle(mode: .liquid, transparency: 0.72, intensity: 1, motion: .spring)
+    XCTAssertTrue(style.liquid)
+    XCTAssertFalse(style.resolved(reduceTransparency: true, reduceMotion: false, increasedContrast: false).enabled)
+    XCTAssertFalse(style.resolved(reduceTransparency: false, reduceMotion: false, increasedContrast: true).enabled)
+    XCTAssertNil(style.resolved(reduceTransparency: false, reduceMotion: true, increasedContrast: false).animation)
+    XCTAssertFalse(GlassStyle(mode: .classic, transparency: 1).enabled)
+    XCTAssertFalse(GlassStyle(mode: .liquid, transparency: 0).enabled)
+    XCTAssertTrue(GlassStyle(mode: .frosted, transparency: 0.9).enabled)
+    for language in AppLanguage.names.keys {
+      for key in ["glass_tint", "glass_motion", "glass_transparency", "glass_style"] {
+        XCTAssertNotEqual(AppLanguage.text(key, language: language), key)
+      }
+    }
+  }
+
+  @MainActor func testGlassLayouts() async throws {
+    let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    let board = NSPasteboard.withUniqueName()
+    defer {
+      board.releaseGlobally()
+      try? FileManager.default.removeItem(at: root)
+    }
+    let store = Store(storage: Storage(directory: root), board: board)
+    let sample = Clip(content: "Danh sách công việc\n• Kiểm tra giao diện\n• Xem lại lịch hẹn", kind: "text", source: "Notes")
+    XCTAssertTrue(store.update {
+      $0.clips = [sample, Clip(content: "let theme = Color.indigo", kind: "code", source: "Xcode"),
+                  Clip(content: "#3254FA", kind: "color", source: "Design")]
+    })
+    store.selected = sample.id
+    let style = GlassStyle(mode: .liquid, transparency: 0.72, colored: true)
+    for dark in [false, true] {
+      for mini in [false, true] {
+        let size = mini ? CGSize(width: 850, height: 282) : CGSize(width: 1000, height: 580)
+        let window = NSPanel(contentRect: CGRect(origin: .zero, size: size),
+          styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let content = mini
+          ? AnyView(QuickView(store: store, register: { _ in }, finish: { _ in }))
+          : AnyView(MainView(store: store))
+        let view = NSHostingView(rootView: content.environment(\.clipboardGlass, style)
+          .environment(\.colorScheme, dark ? .dark : .light)
+          .environment(\.locale, Locale(identifier: "vi"))
+          .frame(width: size.width, height: size.height))
+        window.contentView = view
+        window.alphaValue = 0
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(420))
+        XCTAssertEqual(view.bounds.size, size)
+        let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+        attachment.name = "Glass-\(mini ? "mini" : "main")-\(dark ? "dark" : "light")"
+        add(attachment)
+      }
+    }
+  }
+}
+
+extension HistoryUITests {
+  @MainActor func testCollectionIconLifecycle() throws {
+    let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    let board = NSPasteboard.withUniqueName()
+    defer {
+      board.releaseGlobally()
+      try? FileManager.default.removeItem(at: root)
+    }
+    let storage = Storage(directory: root)
+    let store = Store(storage: storage, board: board)
+    for icon in CollectionIcon.symbols {
+      XCTAssertNotNil(NSImage(systemSymbolName: icon, accessibilityDescription: nil), icon)
+    }
+    XCTAssertFalse(store.createCollection("Invalid", icon: "missing.symbol"))
+    XCTAssertFalse(CollectionIcon.valid("🎯🌈"))
+    XCTAssertTrue(store.createCollection("New", icon: "briefcase"))
+    XCTAssertTrue(store.renameCollection("New", to: "Renamed"))
+    XCTAssertEqual(try storage.load().folderIcon("Renamed"), "briefcase")
+    XCTAssertTrue(store.update { $0.setFolderIcon("👩🏻‍💻", for: "Renamed") })
+    let imported = try ClipArchive.parse(ClipArchive.history(store.library))
+    var restored = Library()
+    restored.mergeImportedHistory(imported)
+    XCTAssertEqual(restored.folderIcon("Renamed"), "👩🏻‍💻")
+    restored.setFolderIcon("folder", for: "Renamed")
+    XCTAssertEqual(restored.folderIcon("Renamed"), "folder")
+    XCTAssertTrue(store.deleteCollection("Renamed"))
+    XCTAssertTrue(store.createCollection("Renamed"))
+    XCTAssertEqual(store.library.folderIcon("Renamed"), "folder")
   }
 }
