@@ -108,6 +108,7 @@ struct Actions: View {
   var finish: ((Clip?) -> Void)? = nil
   var confirmRemoval: ((Clip) -> Void)? = nil
   @AppStorage("aiEnabled") var aiEnabled = true
+  @AppStorage("accentColor") private var collectionAccent = "indigo"
   var body: some View {
     if let url = item.openable {
       Button("open_link", systemImage: "arrow.up.right.square") {
@@ -180,9 +181,7 @@ struct Actions: View {
     } else {
       Menu("add_to_collection", systemImage: "folder.badge.plus") {
         ForEach(store.library.orderedFolders, id: \.self) { name in
-          Toggle(
-            Library.display(name),
-            isOn: Binding(
+          Toggle(isOn: Binding(
               get: {
                 store.library.clips.first(where: { $0.id == item.id })?.folders.contains(name)
                   == true
@@ -195,7 +194,11 @@ struct Actions: View {
                 {
                   store.modify(current) { $0.folders.remove(name) }
                 }
-              }))
+              })) {
+            Label { Text(verbatim: Library.display(name)) } icon: {
+              CollectionGlyph(icon: store.library.folderIcon(name), tint: Palette.color(collectionAccent))
+            }
+          }
         }
         if store.library.vault != nil {
           if !store.library.folders.isEmpty { Divider() }

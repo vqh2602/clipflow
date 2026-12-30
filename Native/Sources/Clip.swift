@@ -147,6 +147,7 @@ struct Library: Codable {
   var vaultOptions: VaultOptions?
   var vault: Data?
   var privateIDs: Set<String>?
+  var folderIcons: [String: String]?
   var folderIDs: [String: String]?
   var folderSortOrders: [String: Int]?
   mutating func removeForVault(_ id: String) {
@@ -156,7 +157,7 @@ struct Library: Codable {
   @discardableResult mutating func mergeImportedHistory(_ source: Library) -> Int {
     for name in source.orderedFolders {
       includeImportedCollection(
-        name, id: source.folderID(name), sortOrder: source.folderSortOrder(name))
+        name, id: source.folderID(name), sortOrder: source.folderSortOrder(name), icon: source.folderIcon(name))
     }
     let added = importable(source.clips)
     clips += added
@@ -169,7 +170,7 @@ struct Library: Codable {
     return items.filter { !$0.id.isEmpty && known.insert($0.id).inserted }
   }
 
-  mutating func includeImportedCollection(_ name: String, id: String, sortOrder: Int = 0) {
+  mutating func includeImportedCollection(_ name: String, id: String, sortOrder: Int = 0, icon: String = "folder") {
     guard !folders.contains(name) else { return }
     let used = Set(folders.map(folderID))
     let fallback = SharedClip.folderID(name)
@@ -182,6 +183,7 @@ struct Library: Codable {
       resolved = "collection-" + UUID().uuidString
     }
     folders.insert(name)
+    setFolderIcon(icon, for: name)
     if folderIDs == nil { folderIDs = [:] }
     folderIDs?[name] = resolved
     setFolderSortOrder(sortOrder, for: name)

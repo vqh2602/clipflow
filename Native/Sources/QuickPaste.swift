@@ -287,6 +287,8 @@ extension Store {
 }
 
 struct QuickSections: View {
+  @Namespace private var sectionHighlight
+  @Environment(\.clipboardGlass) private var glass
   @ObservedObject var store: Store
   @Binding var filter: QuickFilter
   let accent: (background: Color, foreground: Color)
@@ -321,7 +323,7 @@ struct QuickSections: View {
             }
           }
           ForEach(store.library.orderedFolders, id: \.self) { folder in
-            pill(Library.display(folder), "folder", filter.section == .folder(folder)) {
+            pill(Library.display(folder), store.library.folderIcon(folder), filter.section == .folder(folder)) {
               filter.select(.folder(folder))
             }
           }
@@ -331,10 +333,11 @@ struct QuickSections: View {
           ) { type in
             pill(
               AppLanguage.text(type == "url" ? "link" : type), Clip.symbol(type),
-              filter.displayTypes.contains(type), removable: !QuickFilter.fixedTypes.contains(type)
+              filter.displayTypes.contains(type), section: false, removable: !QuickFilter.fixedTypes.contains(type)
             ) { filter.toggle(type) }
           }
         }.padding(.trailing, 1)
+          .animation(glass.animation, value: filter.section)
           .background { QuickScrollTarget(area: .categories) }
       }
     }
@@ -343,7 +346,7 @@ struct QuickSections: View {
     }
   }
   func pill(
-    _ title: String, _ symbol: String, _ selected: Bool, removable: Bool = false,
+    _ title: String, _ symbol: String, _ selected: Bool, section: Bool = true, removable: Bool = false,
     action: @escaping () -> Void
   ) -> some View {
     let hint = removable
@@ -351,13 +354,20 @@ struct QuickSections: View {
       : title
     return Button(action: action) {
       HStack(spacing: 5) {
-        Image(systemName: symbol)
+        CollectionGlyph(icon: symbol, tint: selected ? accent.foreground : accent.background)
         Text(verbatim: title)
         if removable { Image(systemName: "xmark.circle.fill") }
       }.font(.system(size: 12, weight: .medium)).padding(.horizontal, 11).frame(height: 28)
         .foregroundStyle(selected ? accent.foreground : ClipboardColors(scheme: scheme).text)
-        .background(
-          selected ? accent.background : Color.primary.opacity(0.06), in: Capsule())
+        .background {
+          if selected && glass.enabled && section {
+            Capsule().fill(accent.background).matchedGeometryEffect(id: "section", in: sectionHighlight)
+          } else {
+            Capsule().fill(selected ? accent.background : Color.primary.opacity(0.06))
+          }
+        }
+        .overlay { if glass.enabled { Capsule().strokeBorder(glass.edge, lineWidth: 0.8) } }
+        .animation(glass.animation, value: selected)
         .contentShape(Capsule())
     }.buttonStyle(.plain).help(Text(verbatim: hint))
       .accessibilityAddTraits(selected ? .isSelected : [])
@@ -365,6 +375,7 @@ struct QuickSections: View {
 }
 
 struct QuickCard: View {
+  @Environment(\.clipboardGlass) private var glass
   @ObservedObject var store: Store
   let item: Clip
   let shortcut: Int?
@@ -379,12 +390,21 @@ struct QuickCard: View {
 
   var body: some View {
     let colors = ClipboardColors(scheme: colorScheme)
-    let header = ClipboardColors.badge(for: item.kind)
+    let badge = ClipboardColors.badge(for: item.kind)
+    let header = glass.enabled ? (background: badge.background.opacity(0.14), foreground: colors.text) : badge
     let shape = RoundedRectangle(cornerRadius: 16)
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 4) {
         Button { finish(item) } label: {
-          Label(item.typeLabel, systemImage: Clip.symbol(item.kind))
+          Label {
+            Text(verbatim: item.typeLabel)
+          } icon: {
+            Image(systemName: Clip.symbol(item.kind))
+              .font(.system(size: 12, weight: .semibold))
+              .foregroundStyle(glass.enabled ? badge.foreground : header.foreground)
+              .frame(width: 24, height: 24)
+              .background(glass.enabled ? badge.background : .clear, in: Circle())
+          }
             .lineLimit(1)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .contentShape(Rectangle())
@@ -440,18 +460,20 @@ struct QuickCard: View {
     }.foregroundStyle(colors.text)
       .modifier(ContentEntrance())
       .frame(width: 292)
-      .background(colors.card)
+      .background(colors.card.opacity(glass.cardOpacity))
       .clipShape(shape)
       .overlay(
         shape.strokeBorder(
-          selected ? accent : hovered ? Color.primary.opacity(0.22) : colors.border,
+          glass.enabled && !selected && !hovered ? AnyShapeStyle(glass.edge)
+            : AnyShapeStyle(selected ? accent : hovered ? Color.primary.opacity(0.22) : colors.border),
           lineWidth: selected ? 2 : 1
         ).allowsHitTesting(false)
       )
       .shadow(color: selected ? accent.opacity(0.24) : .black.opacity(0.07),
               radius: selected ? 7 : 3, y: selected ? 3 : 1)
-      .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: selected)
-      .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovered)
+      .offset(y: glass.enabled && hovered && !reduceMotion && glass.motion != .off ? -3 : 0)
+      .animation(reduceMotion ? nil : glass.animation, value: selected)
+      .animation(reduceMotion ? nil : glass.animation, value: hovered)
       .onHover { hovered = $0 }
       .contextMenu {
         Actions(store: store, item: item, finish: finish, confirmRemoval: confirmRemoval)

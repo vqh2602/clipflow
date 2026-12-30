@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 @MainActor enum BackupSettings {
   static let boolKeys = [
     "aiEnabled", "soundEnabled", "showInDock", "closeAfterCopy", "runInTray",
-    "hideDuringScreenSharing", "automaticUpdates",
+    "hideDuringScreenSharing", "automaticUpdates", "glassColor",
   ]
   static let stringKeys = [
     "language", "themeMode", "accentColor", "targetTranslationLanguage", "cloudImageHost", "aiMode",
@@ -20,6 +20,9 @@ import UniformTypeIdentifiers
         d.string(forKey: "excluded") ?? ExcludedApplications.defaults),
     ]
     for key in boolKeys + stringKeys { output[key] = d.object(forKey: key) }
+    for key in ["glassMode", "glassTransparency", "glassIntensity", "glassMotion"] {
+      output[key] = d.object(forKey: key)
+    }
     output["hasCompletedOnboarding"] = d.bool(forKey: "hasCompletedOnboarding")
     output["openAtLogin"] = LoginRegistration.registered
     output["autoPreviews"] = d.bool(forKey: "autoPreviews")
@@ -74,6 +77,18 @@ import UniformTypeIdentifiers
     for key in boolKeys { if let value = input[key] as? Bool { d.set(value, forKey: key) } }
     for key in stringKeys {
       if let value = input[key] as? String, value.utf8.count < 100 { d.set(value, forKey: key) }
+    }
+    if let mode = input["glassMode"] as? String, GlassStyle.Mode(rawValue: mode) != nil {
+      d.set(mode, forKey: "glassMode")
+    }
+    if let motion = input["glassMotion"] as? String, GlassStyle.Motion(rawValue: motion) != nil {
+      d.set(motion, forKey: "glassMotion")
+    }
+    if let amount = input["glassTransparency"] as? Double, (0...100).contains(amount) {
+      d.set(amount, forKey: "glassTransparency")
+    }
+    if let strength = input["glassIntensity"] as? Int, (0...2).contains(strength) {
+      d.set(strength, forKey: "glassIntensity")
     }
     if let enabled = input["autoPreviews"] as? Bool { d.set(enabled, forKey: "autoPreviews") }
     if let enabled = input["monitoringEnabled"] as? Bool { store.monitoring = enabled }

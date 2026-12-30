@@ -14,7 +14,7 @@ import SwiftUI
   @Environment(\.openSettings) var openSettings
   var body: some Scene {
     Window("ClipFlow", id: "main") {
-      MainView(store: store).frame(minWidth: 900, minHeight: 550)
+      MainView(store: store).modifier(GlassTheme()).frame(minWidth: 900, minHeight: 550)
         .sheet(
           isPresented: Binding(
             get: { !onboarded && NSClassFromString("XCTestCase") == nil }, set: { _ in })
@@ -85,13 +85,13 @@ struct Preferences: View {
   }
 }
 struct MainView: View {
+  @Environment(\.clipboardGlass) private var glass
   @ObservedObject var store: Store
   @FocusState var searching: Bool
   @AppStorage("aiEnabled") var aiEnabled = true
   @AppStorage("accentColor") private var accentKey = "indigo"
   @Environment(\.colorScheme) private var colorScheme
   @State var chatting = false
-  @State var folderName = ""
   @State private var historyMatches = QuickSearchResults()
   var body: some View {
     let request = QuickSearchRequest(
@@ -139,14 +139,13 @@ struct MainView: View {
         .contextMenu { Actions(store: store, item: item) }
         .draggable(ClipboardDrag.payload(for: item))
         .padding(.horizontal, 12).padding(.vertical, 4)
-        .background(colors.panel)
-        .listRowBackground(colors.panel)
+        .listRowBackground(glass.enabled ? Color.clear : colors.panel)
         .listRowInsets(EdgeInsets())
         .listRowSeparator(.hidden)
       }.id(request.filter)
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(colors.panel)
+        .background { GlassPane(fallback: colors.panel).ignoresSafeArea() }
         .navigationSplitViewColumnWidth(min: 270, ideal: 360)
         .overlay {
           if searchingHistory {
@@ -178,26 +177,15 @@ struct MainView: View {
                            || HistorySearch(request.query).hasFilters)
             }.padding(.horizontal, 12).padding(.vertical, 9)
             Divider().overlay(colors.border)
-          }.background(colors.panel)
+          }.background(colors.panel.opacity(glass.enabled ? 0.24 : 1))
         }
         .onChange(of: store.focusSearch) { _, _ in
           if !store.showVault { searching = true }
         }
     } detail: {
-      if let item = detail {
-        Detail(store: store, item: item).id(item.id)
-      } else {
-        ContentUnavailableView {
-          Label(
-            store.monitoring
-              ? LocalizedStringKey("select_item_to_view")
-              : LocalizedStringKey("Clipboard monitoring is off"),
-            systemImage: "clipboard")
-        } description: {
-          Text(store.keys.binding(.panel).title + " · " + AppLanguage.text("open_quick_panel"))
-        } actions: {
-          if !store.monitoring { Button("Enable Monitoring") { store.monitoring = true } }
-        }
+      ZStack {
+        GlassPane(reading: true).ignoresSafeArea()
+        detailPane(detail)
       }
     }
     .task(id: request) {
@@ -206,7 +194,7 @@ struct MainView: View {
       guard !Task.isCancelled else { return }
       historyMatches.remember(items, for: request)
     }
-    .background(MainWindowReader(store: store))
+    .background(MainWindowReader(store: store, translucent: glass.enabled))
     .sheet(item: $store.itemRequest) { request in
       ItemSheet(store: store, request: request).modifier(Appearance())
     }
@@ -242,12 +230,8 @@ struct MainView: View {
       SharingStatusButton(sharing: store.sharing)
       Button("Quick Paste", systemImage: "rectangle.stack") { store.quick() }.help("open_quick_panel")
     }
-    .alert("new_collection", isPresented: $store.creatingCollection) {
-      TextField("collection_name", text: $folderName)
-      Button("create") {
-        if store.createCollection(folderName) { folderName = "" }
-      }
-      Button("Cancel", role: .cancel) {}
+    .sheet(isPresented: $store.creatingCollection) {
+      CollectionEditor(store: store)
     }
     .alert(
       "ClipFlow",
@@ -264,8 +248,26 @@ struct MainView: View {
       Text(store.message ?? "")
     }
   }
+  @ViewBuilder private func detailPane(_ detail: Clip?) -> some View {
+    if let item = detail {
+      Detail(store: store, item: item).id(item.id)
+    } else {
+      ContentUnavailableView {
+        Label(
+          store.monitoring
+            ? LocalizedStringKey("select_item_to_view")
+            : LocalizedStringKey("Clipboard monitoring is off"),
+          systemImage: "clipboard")
+      } description: {
+        Text(store.keys.binding(.panel).title + " · " + AppLanguage.text("open_quick_panel"))
+      } actions: {
+        if !store.monitoring { Button("Enable Monitoring") { store.monitoring = true } }
+      }
+    }
+  }
 }
 struct Detail: View {
+  @Environment(\.clipboardGlass) private var glass
   @ObservedObject var store: Store
   let item: Clip
   @State var moving = false
@@ -316,34 +318,52 @@ struct Detail: View {
     }
   }
 
+  @ViewBuilder private var detailTools: some View {
+    DetailQuickActions(store: store, item: item) { translating = true }
+      .labelStyle(.iconOnly)
+    Button("Move to Vault", systemImage: "lock") {
+      if note.flush(store) { moving = true }
+    }.labelStyle(.iconOnly).help("Move to Vault").sheet(
+      isPresented: $moving
+    ) { VaultView(store: store, incoming: store.library.clips.first { $0.id == item.id }) }
+    if aiEnabled {
+      Button("Ask AI", systemImage: "sparkles") { assistant = true }.labelStyle(.iconOnly)
+        .help("ask_ai")
+        .sheet(isPresented: $assistant) {
+          Assistant(
+            store: store, clip: item, text: item.image == nil ? item.content : item.imageContext)
+        }
+    }
+  }
+
   private var clipDetail: some View {
     VStack(alignment: .leading, spacing: 14) {
-      HStack {
-        Label(item.typeLabel, systemImage: Clip.symbol(item.kind))
-          .font(.headline).lineLimit(1)
-        Spacer()
-        Button("Copy") { store.copy(item) }.buttonStyle(.borderedProminent)
-        DetailQuickActions(store: store, item: item) { translating = true }
-          .labelStyle(.iconOnly)
-        Button("Move to Vault", systemImage: "lock") {
-          if note.flush(store) { moving = true }
-        }.labelStyle(.iconOnly).help("Move to Vault").sheet(
-          isPresented: $moving
-        ) { VaultView(store: store, incoming: store.library.clips.first { $0.id == item.id }) }
-        if aiEnabled {
-          Button("Ask AI", systemImage: "sparkles") { assistant = true }.labelStyle(.iconOnly)
-            .help("ask_ai")
-            .sheet(isPresented: $assistant) {
-              Assistant(
-                store: store, clip: item, text: item.image == nil ? item.content : item.imageContext)
-            }
-        }
-        Menu {
-          Actions(store: store, item: item)
-        } label: {
-          Label("clipboard_actions", systemImage: "ellipsis.circle")
-        }
-        .labelStyle(.iconOnly).fixedSize().help("clipboard_actions")
+      HStack(spacing: 6) {
+        ViewThatFits(in: .horizontal) {
+          Label(item.typeLabel, systemImage: Clip.symbol(item.kind)).fixedSize()
+          Image(systemName: Clip.symbol(item.kind)).help(item.typeLabel)
+        }.font(.headline)
+        Spacer(minLength: 0)
+        Button { store.copy(item) } label: {
+          ViewThatFits(in: .horizontal) {
+            Text("Copy").fixedSize()
+            Image(systemName: "doc.on.doc")
+          }
+        }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+          .help("Copy").accessibilityLabel(Text("Copy"))
+        HStack(spacing: 2) {
+          detailTools.buttonStyle(ClipboardToolStyle())
+          Menu {
+            Actions(store: store, item: item)
+          } label: {
+            Label("clipboard_actions", systemImage: "ellipsis.circle")
+          }
+          .labelStyle(.iconOnly).fixedSize().help("clipboard_actions")
+            .menuStyle(.borderlessButton).menuIndicator(.hidden)
+            .frame(width: 27, height: 28)
+        }.padding(.horizontal, 5).padding(.vertical, 2)
+          .background { GlassControl() }
+          .fixedSize()
       }
       if let data = item.image, let image = NSImage(data: data) {
         Button {
@@ -533,6 +553,7 @@ final class PastePanel: HorizontalScrollPanel {
 }
 
 struct QuickView: View {
+  @Environment(\.clipboardGlass) private var glass
   @ObservedObject var store: Store
   let register: (@escaping (NSEvent) -> Bool) -> Void
   let searchChanged: (String) -> Void
@@ -608,7 +629,7 @@ struct QuickView: View {
     let searchingHistory = !input.query.isEmpty && !matches.contains(input)
     let colors = ClipboardColors(scheme: colorScheme)
     let accent = Palette.accent(accentKey)
-    let shape = RoundedRectangle(cornerRadius: 20)
+    let shape = RoundedRectangle(cornerRadius: glass.enabled ? 26 : 20, style: .continuous)
     VStack(spacing: 0) {
       HStack(alignment: .top, spacing: 6) {
         QuickSections(store: store, filter: $filter, accent: accent)
@@ -623,7 +644,7 @@ struct QuickView: View {
         toolbarButton("main_window", "macwindow") { store.showMain() }
         toolbarButton("close", "xmark") { finish(nil) }
       }.padding(.horizontal, 12).padding(.vertical, 10)
-      Divider().overlay(colors.border)
+      Divider().overlay(colors.border).opacity(glass.enabled ? 0.32 : 1)
       let terms = HistorySearch(search).terms
       GeometryReader { row in
         ScrollViewReader { proxy in
@@ -658,7 +679,7 @@ struct QuickView: View {
             }
             .onChange(of: keyboardScrollID) { _, id in
               if let id {
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                withAnimation(reduceMotion ? nil : glass.animation) {
                   proxy.scrollTo(id)
                 }
               }
@@ -669,9 +690,12 @@ struct QuickView: View {
         }
       }
     }.frame(maxWidth: .infinity, maxHeight: .infinity)
-      .background(colors.panel, in: shape)
+      .background { GlassPane(radius: glass.enabled ? 26 : 20, fallback: colors.panel) }
       .clipShape(shape)
-      .overlay { shape.strokeBorder(colors.border).allowsHitTesting(false) }
+      .overlay {
+        shape.strokeBorder(glass.enabled ? AnyShapeStyle(glass.edge) : AnyShapeStyle(colors.border),
+                           lineWidth: 1).allowsHitTesting(false)
+      }
       .tint(accent.background)
       .disabled(removing != nil)
       .overlay {
@@ -694,7 +718,7 @@ struct QuickView: View {
           Text(notice).padding(8).background(.thickMaterial, in: Capsule()).allowsHitTesting(false)
         }
       }
-      .offset(y: presented ? 0 : 8)
+      .offset(y: presented || glass.motion == .off ? 0 : 8)
       .padding(2)
       .onChange(of: filter) { _, value in
         index = 0
@@ -716,7 +740,7 @@ struct QuickView: View {
       }
       .task {
         await Task.yield()
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { presented = true }
+        withAnimation(reduceMotion ? nil : glass.animation) { presented = true }
       }
   }
 
@@ -728,6 +752,6 @@ struct QuickView: View {
         .foregroundStyle(.secondary)
         .frame(width: 32, height: 36)
         .contentShape(Rectangle())
-    }.buttonStyle(.plain).help(Text(title)).accessibilityLabel(Text(title))
+    }.buttonStyle(.plain).background { GlassControl() }.help(Text(title)).accessibilityLabel(Text(title))
   }
 }

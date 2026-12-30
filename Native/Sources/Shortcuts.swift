@@ -259,6 +259,7 @@ struct ShortcutSettings: View {
 }
 struct MainWindowReader: NSViewRepresentable {
   let store: Store
+  var translucent = false
 
   func makeCoordinator() -> MainWindowCloseBehavior { MainWindowCloseBehavior() }
 
@@ -268,6 +269,9 @@ struct MainWindowReader: NSViewRepresentable {
     let behavior = context.coordinator
     DispatchQueue.main.async { [weak view] in
       guard let window = view?.window else { return }
+      let color: NSColor = translucent ? .clear : .windowBackgroundColor
+      if window.backgroundColor != color { window.backgroundColor = color }
+      if window.isOpaque == translucent { window.isOpaque = !translucent }
       store.keys.mainWindow = window
       behavior.install(on: window)
     }

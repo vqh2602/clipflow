@@ -18,17 +18,20 @@ struct LANQueue {
 struct SyncCheckpoint: Codable {
   enum Update {
     case clip(id: String, revision: String)
-    case collection(id: String, name: String?, sortOrder: Int?)
+    case collection(id: String, name: String?, sortOrder: Int?, icon: String? = nil)
   }
 
   var clips: [String: String] = [:]
   var collections: [String: String] = [:]
+  var collectionIcons: [String: String]?
   var collectionSortOrders: [String: Int]?
 
   mutating func record(_ update: Update) {
     switch update {
     case .clip(let id, let revision): clips[id] = revision
-    case .collection(let id, let name, let sortOrder):
+    case .collection(let id, let name, let sortOrder, let icon):
+      if collectionIcons == nil { collectionIcons = [:] }
+      collectionIcons?[id] = icon
       collections[id] = name
       if collectionSortOrders == nil { collectionSortOrders = [:] }
       collectionSortOrders?[id] = sortOrder
@@ -66,10 +69,10 @@ enum SharedClip {
       .map { String(format: "%02x", $0) }.joined()
   }
 
-  static func folder(_ name: String, id: String? = nil, sortOrder: Int = 0) -> Packet {
+  static func folder(_ name: String, id: String? = nil, sortOrder: Int = 0, icon: String = "folder") -> Packet {
     let stamp = LANWire.now
     return [
-      "id": id ?? folderID(name), "name": name, "icon": "folder", "createdAt": stamp,
+      "id": id ?? folderID(name), "name": name, "icon": icon, "createdAt": stamp,
       "updatedAt": stamp, "sortOrder": sortOrder,
     ]
   }
@@ -104,7 +107,7 @@ enum SharedClip {
   }
 }
 extension Library {
-  mutating func receiveSharedCollection(_ name: String, key: String, order: Int?) {
+  mutating func receiveSharedCollection(_ name: String, key: String, order: Int?, icon: String? = nil) {
     if sharedNames == nil { sharedNames = [:] }
     let previous = sharedNames?.updateValue(name, forKey: key)
     let alreadyExists = folders.contains(name)
@@ -112,6 +115,9 @@ extension Library {
       changeFolder(previous, to: name, preserveID: false)
     }
     folders.insert(name)
+    if let icon, folderIDs?[name] == nil, !alreadyExists || previous == name {
+      setFolderIcon(icon, for: name)
+    }
     guard let order, folderIDs?[name] == nil,
       !alreadyExists || previous == name || folderSortOrders?[name] == nil
     else { return }
@@ -137,6 +143,7 @@ extension Sharing {
     for name in store.library.orderedFolders {
       let id = store.library.folderID(name)
       if queue.checkpoint.collections[id] != name
+        || (queue.checkpoint.collectionIcons?[id] ?? "folder") != store.library.folderIcon(name)
         || queue.checkpoint.collectionSortOrders?[id] != store.library.folderSortOrder(name)
       {
         queue.jobs.append(.collection(name, id: id, deleted: false))
@@ -193,7 +200,8 @@ extension Sharing {
       }
       for name in new.orderedFolders
       where
-        !old.folders.contains(name) || old.folderSortOrder(name) != new.folderSortOrder(name)
+        !old.folders.contains(name) || old.folderIcon(name) != new.folderIcon(name)
+          || old.folderSortOrder(name) != new.folderSortOrder(name)
       {
         enqueue(.collection(name, id: new.folderID(name), deleted: false), link: link)
       }
@@ -223,12 +231,13 @@ extension Sharing {
           else { continue }
         }
         let order = store.library.folderSortOrder(name)
-        packet.merge(SharedClip.folder(name, id: id, sortOrder: order)) { a, _ in a }
+        let icon = store.library.folderIcon(name)
+        packet.merge(SharedClip.folder(name, id: id, sortOrder: order, icon: icon)) { a, _ in a }
         packet["collectionId"] = packet.removeValue(forKey: "id")
         packet["type"] = "collection"
         packet["deleted"] = deleted
         queue.inFlightUpdate = .collection(
-          id: id, name: deleted ? nil : name, sortOrder: deleted ? nil : order)
+          id: id, name: deleted ? nil : name, sortOrder: deleted ? nil : order, icon: deleted ? nil : icon)
       case .clip(let id, let write, let metadata, let manual):
         guard let clip = store.library.clips.first(where: { $0.id == id }),
           manual
@@ -242,7 +251,8 @@ extension Sharing {
         packet["collections"] = store.library.orderedFolders.filter { clip.folders.contains($0) }
           .map {
             SharedClip.folder(
-              $0, id: store.library.folderID($0), sortOrder: store.library.folderSortOrder($0))
+              $0, id: store.library.folderID($0), sortOrder: store.library.folderSortOrder($0),
+              icon: store.library.folderIcon($0))
           }
         if clip.kind == "image" {
           guard let image = clip.image,
@@ -321,7 +331,7 @@ extension Sharing {
                 }
               } else {
                 library.receiveSharedCollection(
-                  name, key: mapped, order: packet["sortOrder"] as? Int)
+                  name, key: mapped, order: packet["sortOrder"] as? Int, icon: packet["icon"] as? String)
               }
             }
           }
@@ -334,9 +344,10 @@ extension Sharing {
           accepted = store.update(remote: true) { library in
             for field in packet["collections"] as? [Packet] ?? [] {
               if let name = field["name"] as? String, incoming.folders.contains(name),
-                library.folders.insert(name).inserted, let order = field["sortOrder"] as? Int
+                library.folders.insert(name).inserted
               {
-                library.setFolderSortOrder(order, for: name)
+                if let icon = field["icon"] as? String { library.setFolderIcon(icon, for: name) }
+                if let order = field["sortOrder"] as? Int { library.setFolderSortOrder(order, for: name) }
               }
             }
             if let i = library.clips.firstIndex(where: {

@@ -193,9 +193,16 @@ private final class NotchHostingView: NSHostingView<ModifiedContent<NotchWidgets
   @Published var countdown = Countdown()
   @Published var events: [NotchEntry] = read("events", []) { didSet { save("events", events) } }
   @Published var notes: [NotchEntry] = read("notes", []) { didSet { save("notes", notes) } }
-  @Published var config = read("config", NotchConfig()) {
+  let quickChat = NotchChatSession()
+  private static func savedConfig() -> NotchConfig {
+    var config = read("config", NotchConfig())
+    config.migrateWidgets()
+    return config
+  }
+  @Published var config = savedConfig() {
     didSet {
       save("config", config)
+      if !config.tabs.contains(.ai) { quickChat.reset() }
       if !config.tabs.contains(tab) {
         tab = WidgetTab.allCases.first(where: { config.tabs.contains($0) }) ?? .music
       }
@@ -295,7 +302,10 @@ private final class NotchHostingView: NSHostingView<ModifiedContent<NotchWidgets
       layoutPanel(expanded: true)
       panel.contentView?.layoutSubtreeIfNeeded()
     }
-    withAnimation(reduceMotion ? nil : .easeOut(duration: Self.transitionSeconds)) {
+    let motion = value
+      ? Animation.timingCurve(0.19, 0.85, 0.23, 1, duration: 0.42)
+      : Animation.timingCurve(0.38, 0, 0.2, 1, duration: Self.transitionSeconds)
+    withAnimation(reduceMotion ? nil : motion) {
       expanded = value
     }
     if !value {
@@ -312,7 +322,7 @@ private final class NotchHostingView: NSHostingView<ModifiedContent<NotchWidgets
       }
     }
   }
-  private static let transitionSeconds = 0.24
+  private static let transitionSeconds = 0.29
   func layout() {
     guard !layoutScheduled else { return }
     layoutScheduled = true
@@ -547,7 +557,7 @@ private struct NotchPlaybackControls: View {
       button("forward.fill", "notch_media_next", .next)
       button("repeat", "notch_media_repeat", .repeatQueue, active: media.repeating == true)
         .disabled(media.repeating == nil)
-    }.buttonStyle(.plain)
+    }.buttonStyle(NotchPress())
 
     Slider(
       value: Binding(get: { seek ?? media.position }, set: { seek = $0 }),
@@ -571,7 +581,10 @@ private struct NotchPlaybackControls: View {
     Button {
       model.control(action, on: media.app)
     } label: {
-      Image(systemName: symbol).frame(width: 26, height: 24)
+      Image(systemName: symbol)
+        .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+        .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: symbol)
+        .frame(width: 26, height: 24)
         .foregroundStyle(active ? Palette.color(accentKey) : Color.primary)
         .contentShape(Rectangle())
     }.help(label).accessibilityLabel(Text(label))
@@ -597,6 +610,24 @@ private struct NotchPlaybackWaveform: View {
         let phase = animating ? context.date.timeIntervalSinceReferenceDate * 4 : 0
         let shading = GraphicsContext.Shading.linearGradient(
           Gradient(colors: colors), startPoint: .zero, endPoint: CGPoint(x: size.width, y: 0))
+
+        // Both contours share the bars' clock and stop when playback pauses.
+        var ribbon = Path()
+        for edge in [1.0, -1.0] {
+          for sample in 0...barCount {
+            let t = Double(sample) / Double(barCount)
+            let x = edge > 0 ? t : 1 - t
+            let drift = sin(phase * 0.7 + x * 13) * 0.08
+            let swell = 0.26 + 0.09 * sin(phase + x * 19 + edge)
+            let y = 0.5 + sin(.pi * x) * (drift + edge * swell)
+            let point = CGPoint(x: x * size.width, y: y * size.height)
+            if edge > 0 && sample == 0 { ribbon.move(to: point) }
+            else { ribbon.addLine(to: point) }
+          }
+        }
+        ribbon.closeSubpath()
+        graphics.fill(ribbon, with: .color(accent.opacity(0.16)))
+        graphics.stroke(ribbon, with: .color(accent.opacity(0.32)), lineWidth: 0.7)
 
         for bar in 0..<barCount {
           let position = Double(bar)

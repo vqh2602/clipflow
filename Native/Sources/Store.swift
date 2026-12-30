@@ -171,7 +171,8 @@ import UniformTypeIdentifiers
       library = next
       if let selected, !next.clips.contains(where: { $0.id == selected }) { self.selected = nil }
       if let folder, !next.folders.contains(folder) { self.folder = nil }
-      if !remote && (old.folders != next.folders || old.folderSortOrders != next.folderSortOrders) {
+      if !remote && (old.folders != next.folders || old.folderSortOrders != next.folderSortOrders
+        || old.folderIcons != next.folderIcons) {
         sharing.foldersChanged(old: old, new: next)
       }
       return true
@@ -595,12 +596,13 @@ import UniformTypeIdentifiers
           self?.query = ""
           self?.paste(item, to: target)
         }
-      }.modifier(Appearance()))
+      }.modifier(GlassTheme()).modifier(Appearance()))
     content.sizingOptions = []
     p.contentView = content
     panel = p
     p.presentedAt = Date()
     let animated = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      && UserDefaults.standard.string(forKey: "glassMotion") != "off"
     if animated { p.alphaValue = 0 }
     p.orderFrontRegardless()
     p.makeKey()

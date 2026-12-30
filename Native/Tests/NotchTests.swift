@@ -188,3 +188,139 @@ extension NotchTests {
     XCTAssertNil(Media.Action.seek(-1).script(for: .music))
   }
 }
+
+extension NotchTests {
+  func testFluidRevealNeverMovesTheAnchorOrExceedsPanel() {
+    let rect = CGRect(x: 0, y: 0, width: 660, height: 298)
+    for island in [false, true] {
+      for step in 0...60 {
+        let fraction = CGFloat(step) / 60
+        let size = CGSize(width: 44 + 616 * fraction, height: 26 + 272 * fraction)
+        let path = NotchReveal(size: size, island: island).path(in: rect)
+        XCTAssertEqual(path.boundingRect.midX, rect.midX, accuracy: 0.001)
+        XCTAssertEqual(path.boundingRect.minY, 0, accuracy: 0.001)
+        XCTAssertEqual(path.boundingRect.height, size.height, accuracy: 0.001)
+        XCTAssertTrue(path.contains(CGPoint(x: rect.midX, y: size.height - 1)))
+        if step == 30 {
+          XCTAssertFalse(path.contains(CGPoint(x: rect.midX + 120, y: size.height - 4)))
+        }
+      }
+    }
+  }
+}
+
+extension NotchTests {
+  @MainActor func testDialEntryLeavesRunningCountdownIntact() async throws {
+    var countdown = Countdown()
+    countdown.adjust(minutes: 180)
+    let start = Date()
+    countdown.toggle(now: start)
+    countdown.tick(now: start.addingTimeInterval(900))
+    let deadline = countdown.deadline
+    let panel = NSPanel(
+      contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
+      styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+    panel.alphaValue = 0
+    defer { panel.orderOut(nil) }
+    for reduced in [false, true] {
+      let view = NSHostingView(rootView: NotchTimerDial(timer: countdown, accent: .indigo, reduceMotion: reduced)
+        .background(.black).environment(\.colorScheme, .dark))
+      panel.contentView = view
+      panel.orderFrontRegardless()
+      try await Task.sleep(for: .milliseconds(720))
+      XCTAssertEqual(view.fittingSize, CGSize(width: 100, height: 100))
+      XCTAssertEqual(countdown.deadline, deadline)
+      XCTAssertEqual(countdown.clock, "165:00")
+      let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+      view.cacheDisplay(in: view.bounds, to: rep)
+      let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+      let snapshot = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+      snapshot.name = reduced ? "Dial reduced motion" : "Dial"
+      snapshot.lifetime = .keepAlways
+      add(snapshot)
+    }
+  }
+}
+
+extension NotchTests {
+  func testNotchChatMigrationAndOptOut() throws {
+    var old = NotchConfig()
+    old.widgetVersion = nil
+    old.tabs = [.notes]
+    let encoder = JSONEncoder()
+    var config = try JSONDecoder().decode(NotchConfig.self, from: encoder.encode(old))
+    config.migrateWidgets()
+    XCTAssertEqual(config.visibleTabs(aiEnabled: true), [.notes, .ai])
+    XCTAssertEqual(config.visibleTabs(aiEnabled: false), [.notes])
+    config.tabs.remove(.ai)
+    var saved = try JSONDecoder().decode(NotchConfig.self, from: encoder.encode(config))
+    saved.migrateWidgets()
+    XCTAssertEqual(saved.tabs, [.notes])
+    saved.tabs = [.ai]
+    XCTAssertEqual(saved.visibleTabs(aiEnabled: false), [.clipboard])
+  }
+
+  @MainActor func testQuickChatStateAndLayout() async throws {
+    let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    let board = NSPasteboard.withUniqueName()
+    defer {
+      board.releaseGlobally()
+      try? FileManager.default.removeItem(at: root)
+    }
+    let store = Store(storage: Storage(directory: root), board: board)
+    let session = NotchChatSession()
+    let chat = session.conversation
+    let size = CGSize(width: 628, height: 194)
+    let panel = NSPanel(contentRect: CGRect(origin: .zero, size: size),
+      styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+    let view = NSHostingView(rootView: NotchChat(store: store, chat: session)
+      .frame(width: size.width, height: size.height)
+      .background(.black).environment(\.colorScheme, .dark)
+      .environment(\.locale, Locale(identifier: "vi")))
+    panel.contentView = view
+    panel.alphaValue = 0
+    panel.orderFrontRegardless()
+    defer { panel.orderOut(nil) }
+    func capture(_ name: String) async throws {
+      try await Task.sleep(for: .milliseconds(490))
+      XCTAssertEqual(view.bounds.size, size)
+      let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+      view.cacheDisplay(in: view.bounds, to: rep)
+      let image = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+      let attachment = XCTAttachment(data: image, uniformTypeIdentifier: "public.png")
+      attachment.name = name
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    try await capture("Quick chat")
+    let clip = Clip(content: "https://example.org", kind: "url")
+    XCTAssertTrue(store.update { $0.clips = [clip] })
+    chat.route("Tìm liên kết hôm nay", store: store, understand: {
+      AgentIntent(operation: .search, kind: "url", period: .today)
+    }) { XCTFail("Expected a local result") }
+    try await capture("Quick chat results")
+    XCTAssertEqual(chat.activeIDs, [clip.id])
+    chat.route("Ghim mục thứ nhất", store: store, understand: {
+      AgentIntent(operation: .command)
+    }) { XCTFail("Expected confirmation") }
+    try await capture("Quick chat confirmation")
+    XCTAssertNotNil(chat.pending)
+    XCTAssertFalse(store.library.clips[0].pinned)
+    chat.decide(false, store: store)
+    session.draft = "Draft"
+    session.reset()
+    XCTAssertTrue(chat.turns.isEmpty && chat.pages.isEmpty && chat.activeIDs.isEmpty)
+    XCTAssertTrue(session.draft.isEmpty)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: store.chatFile.path))
+    XCTAssertFalse(store.library.clips[0].pinned)
+  }
+}
+
+extension NotchTests {
+  func testArithmeticDoesNotSearchQuickChatHistory() {
+    let wrong = AgentIntent(operation: .analyze)
+    let question = "Tính 21 + 21, trả lời bằng số."
+    XCTAssertEqual(AgentIntent.resolve(wrong, question: question, hasSelection: false)?.operation, .chat)
+    XCTAssertEqual(AgentIntent.resolve(wrong, question: "Tính tổng hóa đơn trong clipboard", hasSelection: false)?.operation, .analyze)
+  }
+}
