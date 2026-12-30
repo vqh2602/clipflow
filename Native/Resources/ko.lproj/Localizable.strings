@@ -79,7 +79,8 @@
 "Forget device" = "기기 잊어버리기";
 "GGUF models" = "GGUF 모델";
 "General" = "일반";
-"Google Translate receives this text when you press Translate." = "번역을 누르면 텍스트가 Google 번역으로 전송됩니다.";
+"translation_privacy" = "먼저 기기에서 번역하고, 실패하면 Google 번역으로 보냅니다.";
+"translate_limited" = "Google 번역 요청이 제한되었습니다. 나중에 다시 시도하세요.";
 "History is stored locally. Configure retention in Clipboard. Sensitive text filters may miss secrets." = "기록은 기기에 저장됩니다. 보관 기간은 클립보드에서 설정합니다. 필터가 민감한 정보를 놓칠 수 있습니다.";
 "Host or IP" = "호스트 또는 IP";
 "Ignore apps (comma-separated names)" = "제외할 앱(쉼표로 구분)";
@@ -943,7 +944,7 @@
 "share_expired" = "만료됨";
 "share_sending" = "업로드 중…";
 "share_copied" = "링크 복사됨";
-"share_drop" = "여기에 파일 놓기";
+"share_drop" = "클릭하거나 파일 놓기";
 "share_links" = "임시 링크";
 "share_clear" = "로컬 목록 지우기";
 "ocr_running" = "텍스트 추출 중…";

@@ -190,6 +190,27 @@ extension NSScreen {
   }
 }
 
+final class NotchPanel: HorizontalScrollPanel {
+  weak var model: Notch?
+
+  override func sendEvent(_ event: NSEvent) {
+    if event.type == .keyDown, event.keyCode == 36 || event.keyCode == 76,
+      event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+      let model, model.expanded, model.tab == .translate,
+      let editor = firstResponder as? NSTextView, editor.isEditable, !editor.hasMarkedText()
+    {
+      if event.modifierFlags.contains(.shift) {
+        editor.insertNewline(nil)
+      } else {
+        model.translator.input = editor.string
+        model.translator.translate()
+      }
+      return
+    }
+    super.sendEvent(event)
+  }
+}
+
 private final class NotchHostingView: NSHostingView<ModifiedContent<NotchWidgets, Appearance>> {
   var hoverChanged: ((Bool) -> Void)?
   private var hoverTracking: NSTrackingArea?
@@ -270,7 +291,7 @@ private final class NotchHostingView: NSHostingView<ModifiedContent<NotchWidgets
   @Published var events: [NotchEntry] = read("events", []) { didSet { save("events", events) } }
   @Published var notes: [NotchEntry] = read("notes", []) { didSet { save("notes", notes) } }
   let quickChat = NotchChatSession()
-  let translator = TranslationSession()
+  let translator = NotchTranslationSession()
   private static func savedConfig() -> NotchConfig {
     var config = read("config", NotchConfig())
     config.migrateWidgets()
@@ -335,6 +356,8 @@ private final class NotchHostingView: NSHostingView<ModifiedContent<NotchWidgets
   private var visible = false
   private var panel: NSPanel? { activeDisplay.flatMap { panels[$0] } }
 
+  var clipboardMenuOpen = false
+
   func hover(_ inside: Bool, display: String) {
     // Use the panel's screen coordinates to ignore hover events caused by layout.
     guard let panel = panels[display], panel.frame.contains(NSEvent.mouseLocation) == inside
@@ -348,7 +371,7 @@ private final class NotchHostingView: NSHostingView<ModifiedContent<NotchWidgets
     guard inside ? config.hover : config.collapse && expanded else { return }
     delayed = Task { [weak self, weak panel] in
       do { try await Task.sleep(for: .milliseconds(inside ? 65 : 550)) } catch { return }
-      while !inside && NSEvent.pressedMouseButtons & 1 != 0 {
+      while !inside && (NSEvent.pressedMouseButtons != 0 || self?.clipboardMenuOpen == true) {
         do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
       }
       guard let self, let panel, self.panels[display] === panel else { return }
@@ -509,9 +532,10 @@ private final class NotchHostingView: NSHostingView<ModifiedContent<NotchWidgets
   }
 
   private func addPanel(for id: String, store: Store) {
-    let p = HorizontalScrollPanel(
+    let p = NotchPanel(
       contentRect: NSRect(x: 0, y: 0, width: 310, height: 32),
       styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    p.model = self
     p.hidesOnDeactivate = false
     p.level = .statusBar
     p.isOpaque = false

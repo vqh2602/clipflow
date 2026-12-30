@@ -79,7 +79,8 @@
 "Forget device" = "デバイスを忘れる";
 "GGUF models" = "GGUF モデル";
 "General" = "一般";
-"Google Translate receives this text when you press Translate." = "翻訳ボタンを押すと Google 翻訳に送信されます。";
+"translation_privacy" = "端末で翻訳できない場合は Google 翻訳に送信します。";
+"translate_limited" = "Google 翻訳の利用制限中です。しばらくしてからお試しください。";
 "History is stored locally. Configure retention in Clipboard. Sensitive text filters may miss secrets." = "履歴は端末内に保存されます。保存期間はクリップボードで設定できます。機密情報が検出されない場合があります。";
 "Host or IP" = "ホストまたは IP";
 "Ignore apps (comma-separated names)" = "除外するアプリ（カンマ区切り）";
@@ -943,7 +944,7 @@
 "share_expired" = "期限切れ";
 "share_sending" = "アップロード中…";
 "share_copied" = "リンクをコピーしました";
-"share_drop" = "ここにドロップ";
+"share_drop" = "クリックして選択またはドロップ";
 "share_links" = "一時リンク";
 "share_clear" = "ローカルリストを消去";
 "ocr_running" = "テキストを抽出中…";

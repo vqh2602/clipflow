@@ -485,7 +485,7 @@ extension NotchTests {
       try? FileManager.default.removeItem(at: root)
     }
     let store = Store(storage: Storage(directory: root), board: board)
-    let session = TranslationSession()
+    let session = NotchTranslationSession()
     session.target = "zh-CN"
     session.input = "Hello"
     session.result = SpokenTranslation(text: "你好", language: "en", inputReading: "/həˈloʊ/", outputReading: "Nǐ hǎo")
@@ -512,5 +512,126 @@ extension NotchTests {
     XCTAssertEqual(session.result?.outputReading, "/həˈloʊ/")
     session.input = "new"
     XCTAssertNil(session.result)
+  }
+}
+
+extension NotchTests {
+  func testNotchTranslationRetriesWithoutReadings() async throws {
+    var requests = [URLRequest]()
+    let result = try await SpokenTranslation.resolve(input: "hello. im huy", source: "en", target: "vi") {
+      requests.append($0)
+      if requests.count == 1 { return Data("[]".utf8) }
+      return Data(#"[[["Xin chào. ","hello. "],["tôi huy","im huy"]],null,"en"]"#.utf8)
+    }
+    XCTAssertEqual(result.text, "Xin chào. tôi huy")
+    XCTAssertEqual(requests.map { $0.url?.host }, ["translate.googleapis.com", "translate.google.com"])
+    XCTAssertFalse(requests.last?.url?.absoluteString.contains("dt=rm") ?? true)
+  }
+}
+
+extension NotchTests {
+  @MainActor func testTranslationReturnAndShiftReturn() throws {
+    let model = Notch()
+    model.expanded = true
+    model.tab = .translate
+    let panel = NotchPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 120),
+                           styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+    panel.model = model
+    let editor = NSTextView(frame: panel.contentView!.bounds)
+    editor.string = "hello"
+    editor.setSelectedRange(NSRange(location: 5, length: 0))
+    panel.contentView = editor
+    XCTAssertTrue(panel.makeFirstResponder(editor))
+    func press(_ flags: NSEvent.ModifierFlags) throws {
+      let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
+        modifierFlags: flags, timestamp: 0, windowNumber: panel.windowNumber, context: nil,
+        characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+      panel.sendEvent(event)
+    }
+    try press(.shift)
+    XCTAssertEqual(editor.string, "hello\n")
+    XCTAssertNil(model.translator.task)
+    try press([])
+    defer { model.translator.reset() }
+    XCTAssertEqual(model.translator.input, "hello\n")
+    XCTAssertNotNil(model.translator.task)
+    XCTAssertEqual(editor.string, "hello\n")
+  }
+}
+
+private final class TranslationLimitStub: URLProtocol {
+  static let requests = NSLock()
+  nonisolated(unsafe) static var count = 0
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func startLoading() {
+    Self.requests.withLock { Self.count += 1 }
+    let response = HTTPURLResponse(url: request.url!, statusCode: 429, httpVersion: nil,
+                                   headerFields: ["Retry-After": "120"])!
+    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    client?.urlProtocolDidFinishLoading(self)
+  }
+  override func stopLoading() {}
+}
+
+extension NotchTests {
+  func testTranslation429StopsRetryAndNextRequest() async throws {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [TranslationLimitStub.self]
+    let network = TranslationNetwork(session: URLSession(configuration: config))
+    TranslationLimitStub.requests.withLock { TranslationLimitStub.count = 0 }
+    for _ in 0..<2 {
+      do {
+        _ = try await SpokenTranslation.resolve(input: "hello", source: "auto", target: "vi") {
+          try await network.load($0)
+        }
+        XCTFail("Expected rate limit")
+      } catch is TranslationNetwork.RateLimited {}
+    }
+    XCTAssertEqual(TranslationLimitStub.requests.withLock { TranslationLimitStub.count }, 1)
+    let now = Date(timeIntervalSince1970: 0)
+    XCTAssertEqual(TranslationNetwork.retryDate("120", now: now).timeIntervalSince(now), 120)
+    XCTAssertEqual(TranslationNetwork.retryDate("Thu, 01 Jan 1970 00:03:00 GMT", now: now).timeIntervalSince(now), 180)
+    XCTAssertEqual(TranslationNetwork.retryDate(nil, now: now).timeIntervalSince(now), 60)
+  }
+
+  func testShortTranslationLanguageDetection() {
+    XCTAssertEqual(SpokenTranslation.detect("hello"), "en")
+    XCTAssertEqual(SpokenTranslation.detect("hello. im huy"), "en")
+    XCTAssertEqual(SpokenTranslation.detect("Xin chào"), "vi")
+    XCTAssertEqual(SpokenTranslation.detect("hola"), "es")
+    XCTAssertEqual(SpokenTranslation.detect("bonjour"), "fr")
+  }
+
+  @MainActor func testInstalledEnglishVietnameseTranslation() async throws {
+    guard let result = try await SpokenTranslation.local(input: "hello", source: "auto", target: "vi")
+    else { throw XCTSkip("Requires installed English and Vietnamese translation packs") }
+    XCTAssertEqual(result.language, "en")
+    XCTAssertTrue(result.text.lowercased().contains("chào"), result.text)
+    XCTAssertNotNil(result.inputReading)
+
+    let model = Notch()
+    model.tab = .translate
+    model.expanded = true
+    model.translator.target = "vi"
+    let panel = NotchPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 120),
+                           styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+    panel.model = model
+    let editor = NSTextView(frame: panel.contentView!.bounds)
+    panel.contentView = editor
+    XCTAssertTrue(panel.makeFirstResponder(editor))
+    for input in ["hello", "hello. im huy"] {
+      editor.string = input
+      let enter = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
+        modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber, context: nil,
+        characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+      panel.sendEvent(enter)
+      let task = try XCTUnwrap(model.translator.task)
+      await task.value
+      XCTAssertNil(model.translator.failure)
+      let translated = try XCTUnwrap(model.translator.result)
+      XCTAssertEqual(translated.language, "en")
+      XCTAssertTrue(translated.text.lowercased().contains("chào"), translated.text)
+    }
   }
 }

@@ -1,3 +1,4 @@
+import Translation
 import AVFoundation
 import NaturalLanguage
 import SwiftUI
@@ -24,6 +25,13 @@ enum EnglishReading {
     "OW": "oʊ", "OY": "ɔɪ", "R": "ɹ", "SH": "ʃ", "TH": "θ", "UH": "ʊ", "UW": "u", "Y": "j",
     "ZH": "ʒ",
   ]
+  static func recognizesShortPhrase(_ text: String) -> Bool {
+    guard text.utf8.count <= 80, text.utf8.allSatisfy({ $0 < 128 }) else { return false }
+    let tokens = text.lowercased().split { !$0.isLetter }
+    guard (1...4).contains(tokens.count) else { return false }
+    return tokens.filter { words[$0] != nil }.count * 2 > tokens.count
+  }
+
   static func transcribe(_ text: String) -> String? {
     var found = false
     let output = text.replacingOccurrences(of: "’", with: "'").replacing(
@@ -64,6 +72,11 @@ struct SpokenTranslation: Sendable {
     let rows = body.first as? [Any] ?? []
     let detected = body.count > 2 ? body[2] as? String : nil
     let language = source == "auto" ? detected ?? detect(input) : source
+    return make(text: text, input: input, language: language, target: target, rows: rows)
+  }
+
+  private static func make(text: String, input: String, language: String, target: String,
+                           rows: [Any] = []) -> Self {
     func reading(_ value: String, code: String, column: Int) -> String? {
       if code == "en", let ipa = EnglishReading.transcribe(value) { return ipa }
       let roman = rows.compactMap { row -> String? in
@@ -82,25 +95,70 @@ struct SpokenTranslation: Sendable {
   }
 
   static func detect(_ input: String) -> String {
-    let code = NLLanguageRecognizer.dominantLanguage(for: input)?.rawValue ?? "en"
+    let recognizer = NLLanguageRecognizer()
+    recognizer.languageConstraints = Translation.languages.keys.map {
+      $0 == "zh-CN" ? .simplifiedChinese : $0 == "zh-TW" ? .traditionalChinese : NLLanguage(rawValue: $0)
+    }
+    recognizer.processString(input)
+    let language = recognizer.dominantLanguage ?? .english
+    // Very short fragments give weak scores, especially with names and missing punctuation.
+    if language != .english, (recognizer.languageHypotheses(withMaximum: 1)[language] ?? 0) < 0.5,
+      EnglishReading.recognizesShortPhrase(input) { return "en" }
+    let code = language.rawValue
     return code == "zh-Hans" ? "zh-CN" : code == "zh-Hant" ? "zh-TW" : code
   }
 
+  static func local(input: String, source: String, target: String) async throws -> Self? {
+    guard #available(macOS 26, *) else { return nil }
+    let language = source == "auto" ? detect(input) : source
+    guard language != target else { return nil }
+    let from = Locale.Language(identifier: language)
+    let to = Locale.Language(identifier: target)
+    guard await LanguageAvailability().status(from: from, to: to) == .installed else { return nil }
+    try Task.checkCancellation()
+    let session = TranslationSession(installedSource: from, target: to)
+    let result = try await session.translate(input)
+    let text = result.targetText.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty else { return nil }
+    return make(text: text, input: input, language: language, target: target)
+  }
+
   static func fetch(input: String, source: String, target: String) async throws -> Self {
-    let client = URLSession(configuration: .ephemeral)
-    defer { client.invalidateAndCancel() }
-    let request = try Translation.request(
-      text: input, target: target, source: source, readings: true)
-    let (data, response) = try await client.data(for: request)
-    guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-      throw URLError(.badServerResponse)
+    let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !value.isEmpty, Translation.languages[target] != nil,
+      source == "auto" || Translation.languages[source] != nil else { throw URLError(.badURL) }
+    try Task.checkCancellation()
+    if let result = try? await local(input: value, source: source, target: target) {
+      return result
     }
     try Task.checkCancellation()
-    return try parse(data, input: input, source: source, target: target)
+    return try await resolve(input: value, source: source, target: target) { request in
+      try await TranslationNetwork.shared.load(request)
+    }
+  }
+
+  static func resolve(input: String, source: String, target: String,
+                      load: (URLRequest) async throws -> Data) async throws -> Self {
+    func attempt(fallback: Bool) async throws -> Self {
+      let request = try Translation.request(
+        text: input, target: target, source: source, readings: !fallback, fallback: fallback)
+      let data = try await load(request)
+      try Task.checkCancellation()
+      return try parse(data, input: input, source: source, target: target)
+    }
+    do {
+      return try await attempt(fallback: false)
+    } catch {
+      try Task.checkCancellation()
+      guard (error as? URLError)?.code == .cannotParseResponse ||
+        (error as NSError).domain == NSCocoaErrorDomain else { throw error }
+      // Keep translation available when the pronunciation request fails.
+      return try await attempt(fallback: true)
+    }
   }
 }
 
-@MainActor final class TranslationSession: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
+@MainActor final class NotchTranslationSession: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
   @Published var input = "" { didSet { if oldValue != input { reset() } } }
   @Published var source = "auto" { didSet { if oldValue != source { reset() } } }
   @Published var target =
@@ -154,7 +212,13 @@ struct SpokenTranslation: Sendable {
           input: value, source: source, target: target)
         guard !Task.isCancelled else { return }
         result = translated
-      } catch { if !Task.isCancelled { failure = "translate_failed" } }
+      } catch is TranslationNetwork.RateLimited {
+        if !Task.isCancelled { failure = "translate_limited" }
+      } catch {
+        if !Task.isCancelled {
+          failure = "\(AppLanguage.text("translate_failed")) · \(error.localizedDescription)"
+        }
+      }
     }
   }
 
@@ -204,7 +268,7 @@ struct SpokenTranslation: Sendable {
 }
 
 struct NotchTranslation: View {
-  @ObservedObject var session: TranslationSession
+  @ObservedObject var session: NotchTranslationSession
   let store: Store
   @AppStorage("accentColor") private var key = "indigo"
   @Environment(\.accessibilityReduceMotion) private var reduce
@@ -235,7 +299,7 @@ struct NotchTranslation: View {
         if let failure = session.failure {
           Text(failure).foregroundStyle(.orange).lineLimit(2)
         } else {
-          Text("Google Translate receives this text when you press Translate.")
+          Text("translation_privacy")
             .foregroundStyle(.secondary).lineLimit(2)
         }
         Spacer(minLength: 0)

@@ -2,7 +2,10 @@ import SwiftUI
 
 struct NotchClipboard: View {
   @ObservedObject var store: Store
-  let paste: (Clip) -> Void
+  let paste: (Clip?) -> Void
+  var menuTracking: (Bool) -> Void = { _ in }
+  @State private var menuItem: String?
+  @State private var hovered: String?
   @State private var filter = QuickFilter()
   @Namespace private var chipSelection
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -51,8 +54,11 @@ struct NotchClipboard: View {
         ScrollView(.horizontal, showsIndicators: false) {
           LazyHStack(spacing: 10) {
             ForEach(results) { item in
-              NotchCard(item: item, search: search) {
-                paste(item)
+              NotchCard(
+                store: store, item: item, search: search,
+                selected: (menuItem ?? store.selected) == item.id, finish: paste
+              ).onHover { inside in
+                if inside { hovered = item.id } else if hovered == item.id { hovered = nil }
               }
             }
           }
@@ -60,6 +66,17 @@ struct NotchClipboard: View {
         }.id(filter).frame(maxHeight: .infinity)
       }
     }
+    .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in
+      if let hovered, menuItem == nil {
+        menuItem = hovered
+        menuTracking(true)
+      }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in
+      menuItem = nil
+      menuTracking(false)
+    }
+    .onDisappear { menuTracking(false) }
     .task(id: request) {
       guard !request.query.isEmpty, !matches.contains(request) else { return }
       let items = await request.results(in: store.filteredHistory(request.filter))
@@ -87,15 +104,17 @@ struct NotchClipboard: View {
   }
 }
 private struct NotchCard: View {
+  let store: Store
   let item: Clip
   let search: HistorySearch
-  let paste: () -> Void
+  let selected: Bool
+  let finish: (Clip?) -> Void
   @Environment(\.colorScheme) private var scheme
   @AppStorage("accentColor") private var accentKey = "indigo"
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var hover = false
   var body: some View {
-    Button(action: paste) {
+    Button(action: { finish(item) }) {
       VStack(alignment: .leading, spacing: 6) {
         Group {
           if let data = item.image {
@@ -143,7 +162,22 @@ private struct NotchCard: View {
         }
       }.font(.caption).padding(9).frame(width: 175, height: 143)
         .background(.primary.opacity(hover ? 0.24 : 0.10), in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(.primary.opacity(hover ? 0.4 : 0.13)))
+        .overlay {
+          let shape = RoundedRectangle(cornerRadius: 14)
+          if hover || selected {
+            TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { tick in
+              let phase = reduceMotion ? 0 : tick.date.timeIntervalSinceReferenceDate * 2
+              let accent = Palette.color(accentKey)
+              let glow = AngularGradient(
+                colors: [accent, .white, accent.opacity(0.3), accent.opacity(0.5), accent],
+                center: .center, angle: .radians(phase))
+              shape.strokeBorder(glow, lineWidth: 4).blur(radius: 5).opacity(0.65)
+              shape.strokeBorder(glow, lineWidth: 2)
+            }.allowsHitTesting(false)
+          } else {
+            shape.strokeBorder(.primary.opacity(0.13))
+          }
+        }
         .contentShape(Rectangle())
     }.buttonStyle(.plain)
     .offset(y: hover && !reduceMotion ? -2 : 0)
@@ -151,6 +185,13 @@ private struct NotchCard: View {
       withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.16)) { hover = inside }
     }
     .onDrag { ClipboardDrag.externalProvider(for: item) }
+    .contextMenu {
+      Actions(store: store, item: item, finish: finish, confirmRemoval: { clip in
+        finish(nil)
+        store.showMain()
+        store.deletion = clip
+      })
+    }
     .help("copy_and_paste")
     .modifier(ContentEntrance())
   }

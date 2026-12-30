@@ -256,8 +256,8 @@ struct NotchWidgets: View {
           NotchClipboard(store: store, paste: { item in
             let target = store.pasteTarget
             model.expand(false)
-            store.paste(item, to: target)
-          })
+            if let item { store.paste(item, to: target) }
+          }, menuTracking: { model.clipboardMenuOpen = $0 })
         case .music: NotchMediaView(model: model)
         case .timer: timer
         case .calendar, .notes: entries

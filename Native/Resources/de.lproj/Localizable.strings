@@ -79,7 +79,8 @@
 "Forget device" = "Gerät vergessen";
 "GGUF models" = "GGUF-Modelle";
 "General" = "Allgemein";
-"Google Translate receives this text when you press Translate." = "Beim Übersetzen wird dieser Text an Google Übersetzer gesendet.";
+"translation_privacy" = "Zuerst lokal, sonst wird der Text an Google Übersetzer gesendet.";
+"translate_limited" = "Google begrenzt Anfragen. Bitte später erneut versuchen.";
 "History is stored locally. Configure retention in Clipboard. Sensitive text filters may miss secrets." = "Der Verlauf bleibt lokal. Aufbewahrung unter Zwischenablage einstellen. Filter können sensible Daten übersehen.";
 "Host or IP" = "Host oder IP";
 "Ignore apps (comma-separated names)" = "Apps ausschließen (durch Komma getrennt)";
@@ -943,7 +944,7 @@
 "share_expired" = "Abgelaufen";
 "share_sending" = "Wird hochgeladen…";
 "share_copied" = "Link kopiert";
-"share_drop" = "Dateien hier ablegen";
+"share_drop" = "Klicken oder Dateien ablegen";
 "share_links" = "Temporäre Links";
 "share_clear" = "Lokale Liste leeren";
 "ocr_running" = "Text wird erkannt…";

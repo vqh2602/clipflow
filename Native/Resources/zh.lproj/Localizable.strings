@@ -79,7 +79,8 @@
 "Forget device" = "忘记设备";
 "GGUF models" = "GGUF 模型";
 "General" = "一般";
-"Google Translate receives this text when you press Translate." = "点按翻译后，文本将发送至谷歌翻译。";
+"translation_privacy" = "优先在设备上翻译，无法翻译时将文本发送到谷歌翻译。";
+"translate_limited" = "谷歌翻译请求受限，请稍后重试。";
 "History is stored locally. Configure retention in Clipboard. Sensitive text filters may miss secrets." = "历史记录保存在本机。可在剪贴板中设置保留期限。过滤器可能漏掉敏感信息。";
 "Host or IP" = "主机或 IP";
 "Ignore apps (comma-separated names)" = "忽略应用（逗号分隔）";
@@ -941,7 +942,7 @@
 "share_expired" = "已过期";
 "share_sending" = "上传中…";
 "share_copied" = "链接已复制";
-"share_drop" = "拖放文件至此";
+"share_drop" = "点击选择或拖入文件";
 "share_links" = "临时链接";
 "share_clear" = "清除本地列表";
 "ocr_running" = "正在提取文本…";

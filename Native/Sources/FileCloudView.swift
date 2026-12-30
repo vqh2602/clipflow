@@ -261,6 +261,21 @@ struct NotchTransfers: View {
   @Environment(\.accessibilityReduceMotion) private var reduce
   @State private var over = false
   @State private var appeared = false
+  private func chooseFiles() {
+    guard !center.busy else { return }
+    let picker = NSOpenPanel()
+    picker.canChooseDirectories = false
+    picker.canChooseFiles = true
+    picker.allowsMultipleSelection = true
+    picker.level = .popUpMenu
+    picker.message = AppLanguage.text("share_drop") + " · " + host.rawValue
+    NSApp.activate(ignoringOtherApps: true)
+    picker.begin { [center, store] response in
+      guard response == .OK, !center.busy else { return }
+      center.start(picker.urls.map(ShareSource.file), store: store)
+    }
+  }
+
   var body: some View {
     let tint = Palette.color(accent)
     let active = center.busy || over
@@ -328,6 +343,9 @@ struct NotchTransfers: View {
             style: StrokeStyle(lineWidth: 1.4, dash: over ? [] : [6, 5]))
         )
         .contentShape(Rectangle())
+        .onTapGesture { chooseFiles() }
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { chooseFiles() }
         .dropDestination(for: URL.self) { urls, _ in
           guard !center.busy, !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }
           center.start(urls.map(ShareSource.file), store: store)

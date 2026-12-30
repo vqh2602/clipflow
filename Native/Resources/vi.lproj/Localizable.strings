@@ -79,7 +79,8 @@
 "Forget device" = "Quên thiết bị";
 "GGUF models" = "Mô hình GGUF";
 "General" = "Tổng quan";
-"Google Translate receives this text when you press Translate." = "Khi bấm Dịch, văn bản này sẽ được gửi đến Google Dịch.";
+"translation_privacy" = "Ưu tiên dịch trên máy. Nếu không được, văn bản sẽ gửi đến Google Dịch.";
+"translate_limited" = "Google đang giới hạn lượt dịch. Hãy thử lại sau.";
 "History is stored locally. Configure retention in Clipboard. Sensitive text filters may miss secrets." = "Lịch sử lưu trên máy. Đặt thời hạn trong Clipboard. Bộ lọc có thể bỏ sót nội dung nhạy cảm.";
 "Host or IP" = "Tên máy hoặc IP";
 "Ignore apps (comma-separated names)" = "Bỏ qua ứng dụng (cách nhau bằng dấu phẩy)";
@@ -941,7 +942,7 @@
 "share_expired" = "Đã hết hạn";
 "share_sending" = "Đang tải lên…";
 "share_copied" = "Đã sao chép liên kết";
-"share_drop" = "Thả tệp vào đây";
+"share_drop" = "Bấm chọn hoặc thả tệp";
 "share_links" = "Liên kết tạm thời";
 "share_clear" = "Xóa danh sách trên máy";
 "ocr_running" = "Đang trích xuất văn bản…";

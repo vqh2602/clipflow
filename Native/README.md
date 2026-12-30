@@ -50,7 +50,7 @@ Mở Settings → Sharing trên cả hai máy. Trước khi ghép đôi, chọn 
 
 ## Dịch và cập nhật
 
-Translate gửi riêng đoạn văn bản đã chọn đến Google Translate sau khi bạn xác nhận. Settings → About cho phép tắt kiểm tra GitHub Releases khi khởi động. Ứng dụng tìm gói clipflow-macos-swift.zip ở các bản phát hành ổn định gần đây. Có thể hủy tải trước khi cài. Khi bạn xác nhận cài đặt, ClipFlow kiểm tra SHA-256 của gói, bundle ID, phiên bản và chữ ký trước khi thay ứng dụng. Bản cài có Team ID yêu cầu chữ ký phù hợp. Bản ad hoc chỉ kiểm tra tính hợp lệ của chữ ký và dựa vào mã băm do GitHub cung cấp. Tệp có bundle ID của Flutter sẽ bị từ chối. Quá trình cài tạo bản sao lưu cạnh ứng dụng.
+Khi bạn yêu cầu dịch, ClipFlow ưu tiên gói ngôn ngữ đã cài trên macOS 26 trở lên. Nếu không dịch được trên máy, ClipFlow gửi văn bản cần dịch đến Google Dịch. Settings → About cho phép tắt kiểm tra GitHub Releases khi khởi động. Ứng dụng tìm gói clipflow-macos-swift.zip ở các bản phát hành ổn định gần đây. Có thể hủy tải trước khi cài. Khi bạn xác nhận cài đặt, ClipFlow kiểm tra SHA-256 của gói, bundle ID, phiên bản và chữ ký trước khi thay ứng dụng. Bản cài có Team ID yêu cầu chữ ký phù hợp. Bản ad hoc chỉ kiểm tra tính hợp lệ của chữ ký và dựa vào mã băm do GitHub cung cấp. Tệp có bundle ID của Flutter sẽ bị từ chối. Quá trình cài tạo bản sao lưu cạnh ứng dụng.
 
 ## AI chạy trên máy
 
