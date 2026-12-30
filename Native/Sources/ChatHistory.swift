@@ -7,6 +7,7 @@ struct SavedChat: Codable, Identifiable {
   var turns = [ModelTurn]()
   var pages = [UUID: AgentPage]()
   var contextID: String?
+  var activeIDs: [String]?
   var title: String {
     if !name.isEmpty { return name }
     let text =
@@ -19,6 +20,10 @@ struct SavedChat: Codable, Identifiable {
     turns = Array(turns.filter { $0.timestamp > cutoff && !$0.text.isEmpty }.suffix(24))
     let ids = Set(turns.map(\.id))
     pages = pages.filter { ids.contains($0.key) }
+    if let activeIDs {
+      let retained = Set(pages.values.flatMap(\.ids))
+      if !retained.isSuperset(of: activeIDs) { self.activeIDs = [] }
+    }
   }
 }
 struct ChatBook: Codable {
@@ -66,6 +71,7 @@ extension Conversation {
     guard let bookURL, !busy else { return }
     book.current.turns = turns
     book.current.pages = pages
+    book.current.activeIDs = activeIDs
     do { try book.write(bookURL) } catch { failure = error.localizedDescription }
   }
   func restoreCurrent(_ store: Store) {
@@ -73,7 +79,7 @@ extension Conversation {
     pending = nil
     pages = book.current.pages
     turns = book.current.turns
-    activeIDs = turns.reversed().compactMap { pages[$0.id]?.ids }.first ?? []
+    activeIDs = book.current.activeIDs ?? turns.reversed().compactMap { pages[$0.id]?.ids }.first ?? []
     if let id = book.current.contextID,
       !store.library.clips.contains(where: { $0.id == id && $0.agentEligible })
     {

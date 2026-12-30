@@ -897,3 +897,7 @@
 "filter_active" = "Đang lọc";
 "ai_chat_empty" = "Bắt đầu trò chuyện";
 "ai_generating_reply" = "Đang chuẩn bị câu trả lời…";
+
+"ai_interpreting_request" = "Đang phân tích câu hỏi…";
+
+"ai_partial_evidence" = "AI chỉ đọc được một phần dữ liệu (@read/@total mục). Một số nội dung có thể bị cắt ngắn.";

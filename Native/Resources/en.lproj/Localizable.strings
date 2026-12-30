@@ -897,3 +897,7 @@
 "filter_active" = "Filters active";
 "ai_chat_empty" = "Start a conversation";
 "ai_generating_reply" = "Preparing a reply…";
+
+"ai_interpreting_request" = "Understanding your request…";
+
+"ai_partial_evidence" = "AI reviewed partial data (@read/@total items). Some content may be truncated.";

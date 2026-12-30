@@ -42,10 +42,11 @@ enum AgentWords {
   static let todayWords = ["hôm nay", "today", "今日", "오늘", "heute", "今天"]
   static let yesterdayWords = ["hôm qua", "yesterday", "昨日", "어제", "gestern", "昨天"]
   static let last7Words = [
-    "7 ngày qua", "tuần trước", "last 7 days", "past week", "過去7日", "지난 7일", "letzte woche", "最近7天",
+    "7 ngày qua", "7 ngày gần đây", "last 7 days", "past week", "過去7日", "지난 7일", "最近7天",
   ]
+  static let previousWeekWords = ["tuần trước", "last week", "previous week", "letzte woche", "先週", "지난주", "上周"]
   static let last30Words = [
-    "30 ngày qua", "last 30 days", "過去30日", "지난 30일", "letzten 30 tage", "最近30天",
+    "30 ngày qua", "30 ngày gần đây", "last 30 days", "過去30日", "지난 30일", "letzten 30 tage", "最近30天",
   ]
   static let semanticPhrases = [
     "có chứa", "chứa", "có chữ", "có", "với", "từ", "các", "những", "mục", "containing", "contains",

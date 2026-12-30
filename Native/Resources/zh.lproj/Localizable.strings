@@ -897,3 +897,7 @@
 "filter_active" = "已启用筛选";
 "ai_chat_empty" = "开始对话";
 "ai_generating_reply" = "正在准备回复…";
+
+"ai_interpreting_request" = "正在分析你的问题…";
+
+"ai_partial_evidence" = "AI 仅读取了部分数据（@read/@total 项）。部分内容可能已截断。";

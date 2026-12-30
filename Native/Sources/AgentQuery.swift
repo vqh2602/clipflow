@@ -14,18 +14,18 @@ struct AgentQuery {
     imageLink || urls
       ? "ai_result_url_count" : kinds == ["image"] ? "ai_result_image_count" : "ai_result_count"
   }
-  init?(_ request: String, now: Date = Date()) {
+  init?(_ request: String, now: Date = Date(), allowSemanticAnalysis: Bool = false) {
     let raw = request.lowercased()
     func has(_ list: [String]) -> Bool {
       list.contains { token in
         guard raw.contains(token) else { return false }
-        if token.range(of: #"^[a-zà-ỹ -]+$"#, options: .regularExpression) == nil { return true }
+        if token.range(of: #"^[a-zà-ỹ0-9 -]+$"#, options: .regularExpression) == nil { return true }
         let word = NSRegularExpression.escapedPattern(
           for: token.trimmingCharacters(in: .whitespaces))
         return raw.range(of: "\\b" + word + "(?:s|er|en|e)?\\b", options: .regularExpression) != nil
       }
     }
-    guard !has(W.explanationWords), !has(W.compositionWords) else { return nil }
+    guard allowSemanticAnalysis || (!has(W.explanationWords) && !has(W.compositionWords)) else { return nil }
     let groups = [
       "image": W.imageWords, "code": W.codeWords, "json": W.jsonWords, "phone": W.phoneWords,
       "email": W.emailWords, "file": W.fileWords,
@@ -41,12 +41,11 @@ struct AgentQuery {
       kinds.remove("image")
       imageLink = true
     }
-    let days = [W.yesterdayWords, W.todayWords, W.last7Words, W.last30Words]
-    let calendar = Calendar.current
-    if let index = days.firstIndex(where: has) {
-      let today = calendar.startOfDay(for: now)
-      start = calendar.date(byAdding: .day, value: -[1, 0, 7, 30][index], to: today)
-      end = index == 0 ? today : calendar.date(byAdding: .day, value: 1, to: today)
+    let periods = AgentIntent.Period.phrases
+    let days = periods.map { $0.1 }
+    if let period = periods.first(where: { has($0.1) })?.0, let range = period.bounds(at: now) {
+      start = range.lowerBound
+      end = range.upperBound
     }
     var subject = raw
     for match in raw.matches(of: #/[a-z0-9-]+(?:\.[a-z0-9-]+)+/#) {
@@ -76,10 +75,11 @@ struct AgentQuery {
       !kinds.isEmpty || urls || pinned || start != nil || has(W.clipboardWords)
       || !extensions.isEmpty
     let marker = has(W.searchWords) || has(W.retrievalMarkers)
-    guard (marker && (filter || !hosts.isEmpty)) || (!hosts.isEmpty && urls) else {
+    guard allowSemanticAnalysis || (marker && (filter || !hosts.isEmpty)) || (!hosts.isEmpty && urls) else {
       return nil
     }
     var noise = W.searchWords + W.clipboardWords + W.urlWords + W.pinnedWords
+    if start != nil { noise += ["trong", "during", "within"] }
     noise +=
       W.retrievalMarkers + W.semanticPhrases + days.flatMap { $0 } + groups.values.flatMap { $0 }
     noise += [
@@ -102,7 +102,7 @@ struct AgentQuery {
     }
   }
   func matches(_ item: Clip) -> Bool {
-    if !kinds.isEmpty && !kinds.contains(item.kind) { return false }
+    if !kinds.isEmpty && !kinds.contains(where: item.matchesFilterType) { return false }
     if pinned && !item.pinned { return false }
     if let start, item.date < start { return false }
     if let end, item.date >= end { return false }

@@ -3,6 +3,7 @@ import Foundation
 struct AgentEvidence {
   let items: [Clip]
   let extracted: Bool
+  var total: Int? = nil
 
   static func links(_ item: Clip) -> [String] {
     let text = (item.content + "\n" + (item.ocrText ?? "")).replacingOccurrences(
@@ -20,25 +21,40 @@ struct AgentEvidence {
         return raw
       }
   }
-  func context(limit: Int) -> String {
+  func context(limit: Int) -> String { prepare(limit: limit).text }
+
+  func prepare(limit: Int) -> (text: String, warning: String?) {
     var records = [String]()
-    var remaining = max(256, limit)
-    for item in items {
-      var row = [
-        "clip_id": item.id,
-        "step:1": String(
-          (item.content + "\n" + (item.ocrText ?? "")).prefix(min(remaining / 2, 1600))),
-      ]
+    var remaining = max(256, limit) - 80
+    var partial = false
+    for (index, item) in items.enumerated() {
+      let budget = min(remaining, max(160, remaining / (items.count - index)))
+      let content = item.content + "\n" + (item.ocrText ?? "")
+      var row = ["clip_id": item.id, "step:1": ""]
       if extracted { row["step:2"] = Self.links(item).joined(separator: "\n") }
-      guard
-        let data = try? JSONSerialization.data(
-          withJSONObject: row, options: [.sortedKeys, .withoutEscapingSlashes]),
-        data.count <= remaining
-      else { continue }
-      records.append(String(decoding: data, as: UTF8.self))
-      remaining -= data.count
+      var count = min(1600, budget)
+      while count >= 0 {
+        row["step:1"] = String(content.prefix(count))
+        guard let data = try? JSONSerialization.data(
+          withJSONObject: row, options: [.sortedKeys, .withoutEscapingSlashes]) else { break }
+        if data.count <= budget && (count > 0 || extracted) {
+          records.append(String(decoding: data, as: UTF8.self))
+          remaining -= data.count + 1
+          if content.count > count { partial = true }
+          break
+        }
+        if count == 0 { break }
+        count = count == 1 ? 0 : count / 2
+      }
     }
-    return records.joined(separator: "\n")
+    guard !records.isEmpty else { return ("", nil) }
+    let expected = total ?? items.count
+    let coverage = partial || records.count < expected ? "partial" : "complete"
+    let text = "Coverage: \(coverage), records: \(records.count)/\(expected)\n" + records.joined(separator: "\n")
+    let warning = coverage == "partial" ? AppLanguage.text("ai_partial_evidence")
+      .replacingOccurrences(of: "@read", with: String(records.count))
+      .replacingOccurrences(of: "@total", with: String(expected)) : nil
+    return (text, warning)
   }
   func verified(_ answer: String) -> String {
     var text = answer

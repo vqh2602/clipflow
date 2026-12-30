@@ -5,6 +5,148 @@ import XCTest
 @testable import ClipFlow
 
 final class AgentTests: XCTestCase {
+  func testVietnameseTopicUsesRelatedTermsAndKeepsDateFilter() async throws {
+    var library = Library()
+    let yesterday = try XCTUnwrap(HistorySearch.date("yesterday"))
+    let invoice = Clip(content: "Invoice INV-8243 for office supplies", kind: "text", date: yesterday)
+    let wrongDate = Clip(content: "Invoice INV-0001", kind: "text")
+    let unrelated = Clip(content: "Đặt lịch họp nhóm vào thứ Năm", kind: "text", date: yesterday)
+    let privateClip = Clip(content: "123456", kind: "text", date: yesterday, note: "hóa đơn")
+    library.clips = [wrongDate, unrelated, privateClip, invoice]
+    var session = AgentSession()
+    let handled = await session.route(
+      "Tóm tắt clipboard liên quan đến hóa đơn hôm qua", library: library)
+    XCTAssertTrue(handled)
+    XCTAssertEqual(session.page?.ids, [invoice.id])
+    XCTAssertEqual(session.evidence?.items, [invoice])
+    XCTAssertNil(session.plan)
+  }
+
+  func testShortVietnameseLookupUsesSemanticRanking() async {
+    var library = Library()
+    let invoice = Clip(content: "Invoice for the office printer", kind: "text")
+    library.clips = [Clip(content: "Restaurant opening hours", kind: "text"), invoice]
+    var session = AgentSession()
+    let handled = await session.route("tìm hóa đơn", library: library)
+    XCTAssertTrue(handled)
+    XCTAssertEqual(session.page?.ids, [invoice.id])
+    let literal = await session.route("tìm clipboard có chữ hóa đơn", library: library)
+    XCTAssertTrue(literal)
+    XCTAssertTrue(session.active.isEmpty)
+  }
+
+  func testFollowUpUsesOrdinalWithoutChangingPreviousResults() async throws {
+    var library = Library()
+    let first = Clip(content: "Museum hours", kind: "text")
+    let second = Clip(content: "Hotel booking confirmation", kind: "text")
+    library.clips = [first, second]
+    var session = AgentSession(active: [first.id, second.id])
+    let handled = await session.route("Mục thứ 2 nói về gì?", library: library)
+    XCTAssertTrue(handled)
+    XCTAssertEqual(session.evidence?.items, [second])
+    XCTAssertEqual(session.active, [first.id, second.id])
+    let spelledOut = await session.route("Giải thích mục thứ hai", library: library)
+    XCTAssertTrue(spelledOut)
+    XCTAssertEqual(session.evidence?.items, [second])
+    let missing = await session.route("Mục thứ 9 nói về gì?", library: library)
+    XCTAssertTrue(missing)
+    XCTAssertNil(session.evidence)
+    XCTAssertNotNil(session.failure)
+  }
+
+  func testSemanticTopicDoesNotExpandMutatingCommand() async {
+    var library = Library()
+    library.clips = [Clip(content: "Invoice INV-8243", kind: "text")]
+    var session = AgentSession()
+    let handled = await session.route("Tìm clipboard về hóa đơn, xóa các mục", library: library)
+    XCTAssertTrue(handled)
+    XCTAssertNil(session.plan)
+    XCTAssertTrue(session.active.isEmpty)
+  }
+
+  func testGeneralQuestionsDoNotRequestClipboardHistory() {
+    XCTAssertFalse(AgentSession.referencesClipboard("Tóm tắt lịch sử Việt Nam"))
+    XCTAssertFalse(AgentSession.referencesClipboard("Clipboard là gì?"))
+    XCTAssertTrue(AgentSession.referencesClipboard("Tóm tắt những gì tôi vừa sao chép"))
+  }
+
+  func testModelPlanDecodesAndRejectsInvalidConstraints() throws {
+    let plan = try XCTUnwrap(AgentIntent.decode(
+      #"{"operation":"analyze","topic":"hóa đơn","period":"yesterday","limit":4}"#))
+    XCTAssertEqual(plan.operation, .analyze)
+    XCTAssertEqual(plan.topic, "hóa đơn")
+    XCTAssertEqual(plan.period, .yesterday)
+    XCTAssertNil(AgentIntent.decode(#"{"operation":"delete"}"#))
+    XCTAssertNil(AgentIntent.decode(#"{"operation":"showResult","ordinal":0}"#))
+    XCTAssertNil(AgentIntent.decode(#"{"operation":"search","host":"https://bad.example"}"#))
+    XCTAssertNil(AgentIntent.decode(#"{"operation":"search","kind":"secret"}"#))
+  }
+
+  func testCompoundQuestionPreservesAnalysisAndDropsInventedConstraints() throws {
+    let raw = #"{"operation":"search","topic":"đơn hàng","period":"yesterday","literal":"đơn hàng hôm qua","limit":1,"pinned":false,"extractLinks":true}"#
+    let intent = try XCTUnwrap(AgentIntent.decode(raw))
+    let plan = intent.grounded(
+      in: "Tìm trong clipboard các đơn hàng hôm qua, rồi tóm tắt giúp tôi những đơn chưa giao.")
+    XCTAssertEqual(plan.operation, .analyze)
+    XCTAssertEqual(plan.period, .yesterday)
+    XCTAssertNil(plan.literal)
+    XCTAssertNil(plan.limit)
+    XCTAssertNil(plan.pinned)
+    XCTAssertNil(plan.extractLinks)
+  }
+
+  func testModelPlanRunsStructuredSearchBeforeKeywordFallback() async throws {
+    let yesterday = try XCTUnwrap(HistorySearch.date("yesterday"))
+    let matching = Clip(content: "Invoice INV-108", kind: "text", date: yesterday)
+    let wrongDate = Clip(content: "Invoice INV-789", kind: "text")
+    let other = Clip(content: "Meeting schedule", kind: "text", date: yesterday)
+    var library = Library()
+    library.clips = [wrongDate, other, matching]
+    var session = AgentSession()
+    let plan = try XCTUnwrap(AgentIntent.decode(
+      #"{"operation":"analyze","topic":"hóa đơn","period":"yesterday"}"#))
+    let handled = await session.execute(
+      plan, original: "Cái tôi cần đem đi thanh toán đấy, phân tích giúp", library: library)
+    XCTAssertTrue(handled)
+    XCTAssertEqual(session.page?.ids, [matching.id])
+    XCTAssertEqual(session.evidence?.items, [matching])
+    XCTAssertNil(session.plan)
+  }
+
+  func testModelCannotInventMutation() async throws {
+    let clip = Clip(content: "Example item", kind: "text")
+    var library = Library()
+    library.clips = [clip]
+    let plan = try XCTUnwrap(AgentIntent.decode(#"{"operation":"command","ordinal":1}"#))
+    var session = AgentSession(active: [clip.id])
+    let invented = await session.execute(plan, original: "Đọc mục đầu tiên", library: library)
+    XCTAssertFalse(invented)
+    XCTAssertNil(session.plan)
+    let explicit = await session.execute(plan, original: "xóa mục đầu", library: library)
+    XCTAssertTrue(explicit)
+    XCTAssertEqual(session.plan?.items, [clip])
+    XCTAssertEqual(library.clips, [clip])
+  }
+
+  @MainActor func testConversationUsesModelClassificationBeforeLocalRouting() async throws {
+    let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    let board = NSPasteboard.withUniqueName()
+    defer {
+      board.releaseGlobally()
+      try? FileManager.default.removeItem(at: root)
+    }
+    let store = Store(storage: Storage(directory: root), board: board)
+    let chat = Conversation()
+    let intent = try XCTUnwrap(AgentIntent.decode(#"{"operation":"chat"}"#))
+    let answered = expectation(description: "Selected model handled the route")
+    chat.route("tìm ảnh", store: store, understand: { intent },
+               generalAnswer: { answered.fulfill() }) {
+      XCTFail("Keyword fallback must not override a valid model intent.")
+    }
+    await fulfillment(of: [answered], timeout: 3)
+    XCTAssertTrue(chat.turns.isEmpty)
+  }
+
   func testIntentRouting() {
     let lookups = [
       "tìm ảnh", "tìm clipboard có link", "cho tôi các link", "các link tôi đã copy",
@@ -28,11 +170,13 @@ final class AgentTests: XCTestCase {
   func testFilters() throws {
     XCTAssertNil(AgentQuery("How can I integrate https://example.com into Swift?"))
     let xcode = try XCTUnwrap(AgentQuery("Tìm ảnh từ Xcode tuần trước"))
+    let lastWeek = try XCTUnwrap(xcode.start)
+    XCTAssertFalse(xcode.matches(Clip(content: "Image", kind: "image", source: "Xcode")))
     XCTAssertEqual(xcode.kinds, ["image"])
     XCTAssertEqual(xcode.apps, ["xcode"])
     XCTAssertEqual(xcode.terms, [])
-    XCTAssertTrue(xcode.matches(Clip(content: "Image", kind: "image", source: "Xcode")))
-    XCTAssertFalse(xcode.matches(Clip(content: "Image", kind: "image", source: "Safari")))
+    XCTAssertTrue(xcode.matches(Clip(content: "Image", kind: "image", source: "Xcode", date: lastWeek)))
+    XCTAssertFalse(xcode.matches(Clip(content: "Image", kind: "image", source: "Safari", date: lastWeek)))
     let ocr = try XCTUnwrap(AgentQuery("Tìm ảnh có chữ hóa đơn"))
     XCTAssertTrue(ocr.matches(Clip(content: "Image", kind: "image", note: "Hóa đơn điện tử")))
     for phrase in [
@@ -258,5 +402,157 @@ extension AgentTests {
       items: [clip, Clip(content: full + "-beta", kind: "url")], extracted: true)
     XCTAssertEqual(ambiguous.verified(prefix), prefix)
     XCTAssertEqual(result.verified("https://github.com"), "https://github.com")
+  }
+}
+
+extension AgentTests {
+  func testTimeWindowsDoNotLimitResults() throws {
+    let now = Date()
+    let calendar = Calendar.current
+    for days in [7, 30] {
+      let question = "Tìm ảnh trong \(days) ngày qua"
+      let plan = AgentIntent(operation: .search, period: .today, limit: days).grounded(in: question)
+      XCTAssertNil(plan.limit)
+      let range = try XCTUnwrap(plan.period?.bounds(at: now))
+      XCTAssertEqual(calendar.dateComponents([.day], from: range.lowerBound, to: range.upperBound).day, days)
+      XCTAssertTrue(range.contains(now))
+      let fallback = try XCTUnwrap(AgentQuery(question, now: now))
+      XCTAssertTrue(fallback.terms.isEmpty)
+      XCTAssertEqual(fallback.start, range.lowerBound)
+      XCTAssertEqual(fallback.end, range.upperBound)
+    }
+    XCTAssertNil(AgentIntent(operation: .search, limit: 1).grounded(in: "Find images from the last 7 days").limit)
+    let plan = AgentIntent(operation: .search, limit: 7).grounded(in: "Tìm 3 ảnh trong 7 ngày qua")
+    XCTAssertEqual(plan.limit, 3)
+    XCTAssertEqual(plan.period, .last7Days)
+  }
+
+  func testPreviousCalendarWeekEndsBeforeThisWeek() throws {
+    let now = Date()
+    let plan = AgentIntent(operation: .search, period: .last7Days).grounded(in: "Tìm ảnh tuần trước")
+    let range = try XCTUnwrap(plan.period?.bounds(at: now))
+    XCTAssertEqual(range.upperBound, Calendar.current.dateInterval(of: .weekOfYear, for: now)?.start)
+    XCTAssertFalse(range.contains(now))
+    XCTAssertTrue(range.contains(range.upperBound.addingTimeInterval(-1)))
+  }
+
+  @MainActor func testRestoreOrdinalAfterFollowUp() async throws {
+    let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    let board = NSPasteboard.withUniqueName()
+    defer {
+      board.releaseGlobally()
+      try? FileManager.default.removeItem(at: root)
+    }
+    let store = Store(storage: Storage(directory: root), board: board)
+    let clips = ["First sample", "Second sample"].map { Clip(content: $0, kind: "text") }
+    XCTAssertTrue(store.update { $0.clips = clips })
+    let chat = Conversation()
+    chat.loadBook(store, selected: nil)
+    var session = AgentSession()
+    _ = await session.execute(AgentIntent(operation: .search), original: "Tìm", library: store.library)
+    chat.display(session, question: "Tìm")
+    _ = await session.execute(AgentIntent(operation: .showResult, ordinal: 2), original: "Mục thứ hai", library: store.library)
+    chat.display(session, question: "Mục thứ hai")
+    XCTAssertEqual(session.page?.ids.count, 1)
+    chat.persist()
+    let restored = Conversation()
+    restored.loadBook(store, selected: nil)
+    XCTAssertEqual(restored.activeIDs, session.active)
+    XCTAssertEqual(restored.activeIDs.count, 2)
+  }
+}
+
+extension AgentTests {
+  func testTypeNameIsNotARequiredKeyword() async throws {
+    let request = "Tìm các đường dẫn tôi đã sao chép tuần trước"
+    let raw = AgentIntent(operation: .search, topic: "đường dẫn")
+    let plan = raw.grounded(in: request)
+    XCTAssertNil(plan.topic)
+    XCTAssertEqual(plan.kind, "url")
+    let date = try XCTUnwrap(plan.period?.bounds(at: Date())?.lowerBound)
+    let link = Clip(content: "https://example.org/calendar", kind: "url", date: date)
+    var library = Library()
+    library.clips = [link, Clip(content: "đường dẫn", kind: "text", date: date)]
+    var session = AgentSession()
+    _ = await session.execute(plan, original: request, library: library)
+    XCTAssertEqual(session.active, [link.id])
+    XCTAssertEqual(raw.grounded(in: "Tìm bài viết về đường dẫn").topic, "đường dẫn")
+  }
+}
+
+extension AgentTests {
+  func testPlannerRepairsDefinitionAndLiteral() throws {
+    let definition = AgentIntent.resolve(AgentIntent(operation: .analyze, topic: "clipboard"),
+      question: "Clipboard là gì?", hasSelection: false)
+    XCTAssertEqual(definition?.operation, .chat)
+    let literal = try XCTUnwrap(AgentIntent.resolve(AgentIntent(operation: .search, topic: "inv-102"),
+      question: "Tìm clipboard chứa chính xác \"INV-102\"", hasSelection: false))
+    XCTAssertEqual(literal.literal, "INV-102")
+    XCTAssertNil(literal.topic)
+    XCTAssertFalse(literal.matches(Clip(content: "Invoice 102", kind: "text"), now: Date()))
+    XCTAssertTrue(literal.matches(Clip(content: "Order INV-102", kind: "text"), now: Date()))
+  }
+
+  func testNegativeSourceAndPinFilters() async throws {
+    var library = Library()
+    let wanted = Clip(content: "photo", kind: "image", source: "Finder")
+    var pinned = Clip(content: "pic", kind: "image", source: "Finder")
+    pinned.pinned = true
+    let browser = Clip(content: "img", kind: "image", source: "Safari")
+    library.clips = [pinned, browser, wanted]
+    let request = "Tìm các ảnh chưa ghim, bỏ qua ảnh từ Safari"
+    let raw = AgentIntent(operation: .search, kind: "image", source: "Safari", pinned: true)
+    var session = AgentSession()
+    for model in [raw, nil] {
+      let plan = try XCTUnwrap(AgentIntent.resolve(model, question: request, hasSelection: false))
+      _ = await session.execute(plan, original: request, library: library)
+      XCTAssertEqual(session.active, [wanted.id])
+    }
+  }
+
+  func testFollowUpRepairAndIsolation() async throws {
+    let first = Clip(content: "first note", kind: "text", source: "Finder")
+    let second = Clip(content: "see https://example.org/report", kind: "text", source: "Safari")
+    let other = Clip(content: "other", kind: "text", source: "Safari")
+    var library = Library()
+    library.clips = [first, second, other]
+    var session = AgentSession(active: [first.id, second.id])
+    let request = "Trong số đó chỉ lấy những cái từ Safari"
+    let raw = AgentIntent(operation: .search, topic: "Atlas", period: .last7Days, excludedSource: "Safari")
+    let plan = try XCTUnwrap(AgentIntent.resolve(raw, question: request, hasSelection: false))
+    _ = await session.execute(plan, original: request, library: library)
+    XCTAssertEqual(session.page?.ids, [second.id])
+    XCTAssertEqual(session.active, [first.id, second.id])
+    let extract = "Trích link từ mục số 2"
+    let extraction = try XCTUnwrap(AgentIntent.resolve(nil, question: extract, hasSelection: false))
+    _ = await session.execute(extraction, original: extract, library: library)
+    XCTAssertEqual(session.page?.ids, [second.id])
+    XCTAssertEqual(session.page?.extracted, true)
+    let compare = "Hai mục đầu khác nhau chỗ nào?"
+    let comparison = try XCTUnwrap(AgentIntent.resolve(nil, question: compare, hasSelection: false))
+    _ = await session.execute(comparison, original: compare, library: library)
+    XCTAssertEqual(session.evidence?.items, [first, second])
+    _ = await session.execute(AgentIntent(operation: .command), original: "Ghim mục thứ hai", library: library)
+    XCTAssertEqual(session.plan?.items, [second])
+    XCTAssertFalse(second.pinned)
+  }
+
+  func testCompoundHostAndPartialCoverage() async throws {
+    let request = "Tìm link GitHub trong 7 ngày qua rồi nhóm theo dự án"
+    let plan = try XCTUnwrap(AgentIntent.resolve(AgentIntent(operation: .search, topic: "link GitHub", limit: 1),
+      question: request, hasSelection: false))
+    var library = Library()
+    library.clips = (1...12).map { Clip(content: "https://github.com/a/project\($0)", kind: "url") }
+    library.clips.append(Clip(content: "https://notgithub.com/test", kind: "url"))
+    var session = AgentSession()
+    _ = await session.execute(plan, original: request, library: library)
+    let evidence = try XCTUnwrap(session.evidence)
+    XCTAssertEqual(evidence.items.count, 12)
+    XCTAssertTrue(evidence.context(limit: 4096).contains("12/12"))
+    XCTAssertNil(evidence.prepare(limit: 4096).warning)
+    XCTAssertNotNil(evidence.prepare(limit: 512).warning)
+    let partial = evidence.context(limit: 512)
+    XCTAssertTrue(partial.contains("partial"))
+    XCTAssertLessThanOrEqual(partial.utf8.count, 512)
   }
 }

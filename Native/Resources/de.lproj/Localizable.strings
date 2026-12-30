@@ -899,3 +899,7 @@
 "filter_active" = "Filter aktiv";
 "ai_chat_empty" = "Unterhaltung beginnen";
 "ai_generating_reply" = "Antwort wird vorbereitet…";
+
+"ai_interpreting_request" = "Anfrage wird analysiert…";
+
+"ai_partial_evidence" = "Die KI hat nur einen Teil der Daten gelesen (@read/@total Einträge). Inhalte können gekürzt sein.";

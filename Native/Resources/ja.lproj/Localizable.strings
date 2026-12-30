@@ -899,3 +899,7 @@
 "filter_active" = "フィルターが有効";
 "ai_chat_empty" = "会話を始める";
 "ai_generating_reply" = "回答を準備中…";
+
+"ai_interpreting_request" = "質問の意図を分析中…";
+
+"ai_partial_evidence" = "AI が確認したのはデータの一部です（@read/@total 件）。内容が省略されている場合があります。";
