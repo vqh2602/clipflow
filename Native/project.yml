@@ -21,11 +21,11 @@ targets:
         NSBonjourServices: ["_clipflow._tcp"]
         NSLocalNetworkUsageDescription: Find and pair nearby ClipFlow devices to sync clipboard items.
         NSAppleEventsUsageDescription: ClipFlow controls playback from Touch Notch.
-        CFBundleShortVersionString: "3.0.3"
-        CFBundleVersion: "33"
+        CFBundleShortVersionString: "3.0.4"
+        CFBundleVersion: "34"
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.clipflow.native
-      ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      ASSETCATALOG_COMPILER_APPICON_NAME: ClipFlowCosmic
       GENERATE_INFOPLIST_FILE: NO
   ClipFlowTests:
     platform: macOS

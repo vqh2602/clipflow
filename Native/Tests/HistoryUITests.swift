@@ -749,3 +749,19 @@ extension HistoryUITests {
     XCTAssertEqual(store.library.folderIcon("Renamed"), "folder")
   }
 }
+
+extension HistoryUITests {
+  func testThemeSwatchesHaveDistinctValuesAndStableKeys() {
+    let keys = Palette.colors.map(\.0)
+    XCTAssertEqual(Set(keys).count, keys.count)
+    XCTAssertEqual(Set(Palette.colors.map(\.1)).count, keys.count)
+    XCTAssertEqual(Palette.color("indigo"), Palette.color(rgb: 0x5E5CE6))
+    XCTAssertEqual(Palette.color("pastel_slate"), Palette.color(rgb: 0x78909C))
+    for group in Palette.groups {
+      XCTAssertFalse(group.swatches.isEmpty)
+      for language in AppLanguage.names.keys {
+        XCTAssertNotEqual(AppLanguage.text(group.title, language: language), group.title)
+      }
+    }
+  }
+}

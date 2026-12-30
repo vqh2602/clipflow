@@ -35,33 +35,74 @@ enum AppLanguage {
   }
 }
 enum Palette {
-  static let colors: [(String, Int)] = [
-    ("indigo", 0x5E5CE6),
-    ("blue", 0x0A84FF),
-    ("mint", 0x30D158),
-    ("orange", 0xFF9F0A),
-    ("rose", 0xFF375F),
-    ("violet", 0xAF52DE),
-    ("slate", 0x8E8E93),
-    ("pastel_lavender", 0x7C67EE),
-    ("pastel_periwinkle", 0x6C8EEF),
-    ("pastel_sky", 0x4B9EF6),
-    ("pastel_cyan", 0x29B6F6),
-    ("pastel_mint", 0x26C6DA),
-    ("pastel_sage", 0x4DB6AC),
-    ("pastel_emerald", 0x4CAF50),
-    ("pastel_lime", 0x8BC34A),
-    ("pastel_butter", 0xF5A623),
-    ("pastel_apricot", 0xFB8C00),
-    ("pastel_peach", 0xFF7043),
-    ("pastel_coral", 0xFF5252),
-    ("pastel_rose", 0xEC407A),
-    ("pastel_sakura", 0xF06292),
-    ("pastel_lilac", 0xAB47BC),
-    ("pastel_plum", 0x8E24AA),
-    ("pastel_mocha", 0xA1785C),
-    ("pastel_slate", 0x78909C),
+  struct Group {
+    let title: String
+    let swatches: [(String, Int)]
+
+    init(_ title: String, _ swatches: [(String, Int)]) {
+      self.title = title
+      self.swatches = swatches
+    }
+  }
+
+  static let groups = [
+    Group("palette_classic", [
+      ("indigo", 0x5E5CE6),
+      ("blue", 0x0A84FF),
+      ("mint", 0x30D158),
+      ("orange", 0xFF9F0A),
+      ("rose", 0xFF375F),
+      ("violet", 0xAF52DE),
+      ("slate", 0x8E8E93),
+    ]),
+    Group("palette_pastel", [
+      ("pastel_lavender", 0x7C67EE),
+      ("pastel_periwinkle", 0x6C8EEF),
+      ("pastel_sky", 0x4B9EF6),
+      ("pastel_cyan", 0x29B6F6),
+      ("pastel_mint", 0x26C6DA),
+      ("pastel_sage", 0x4DB6AC),
+      ("pastel_emerald", 0x4CAF50),
+      ("pastel_lime", 0x8BC34A),
+      ("pastel_butter", 0xF5A623),
+      ("pastel_apricot", 0xFB8C00),
+      ("pastel_peach", 0xFF7043),
+      ("pastel_coral", 0xFF5252),
+      ("pastel_rose", 0xEC407A),
+      ("pastel_sakura", 0xF06292),
+      ("pastel_lilac", 0xAB47BC),
+      ("pastel_plum", 0x8E24AA),
+      ("pastel_mocha", 0xA1785C),
+      ("pastel_slate", 0x78909C),
+    ]),
+    Group("palette_cosmic", [
+      ("eclipse", 0x7142C8), ("nebula", 0xA94BFF), ("pulsar", 0xD343CC),
+      ("nova", 0xF33591), ("flare", 0xF54859), ("plasma", 0xFF6734),
+      ("solar", 0xFF932D), ("photon", 0xFFC14D), ("stardust", 0xFFDA92),
+    ]),
+    Group("palette_aurora", [
+      ("ion", 0xA6DE39), ("borealis", 0x56DF88), ("glow", 0x18E2AE),
+      ("polar", 0x00D4C7), ("frost", 0x40D3F7), ("arctic", 0x5399FF),
+      ("electric", 0x586AFF), ("ultraviolet", 0x8956FF), ("orchid", 0xCB76F4),
+    ]),
+    Group("palette_ocean", [
+      ("lagoon", 0x008579), ("reef", 0x00AC9A), ("aqua", 0x19BBD4),
+      ("surf", 0x009BC6), ("tide", 0x13789F), ("marine", 0x1964B8),
+      ("cobalt", 0x2D51D4), ("denim", 0x516BA5), ("mist", 0x779EBC),
+    ]),
+    Group("palette_forest", [
+      ("pine", 0x267467), ("spruce", 0x22835F), ("jade", 0x18A16A),
+      ("fern", 0x53A34A), ("moss", 0x728D35), ("olive", 0x93922D),
+      ("meadow", 0xAAC55A), ("eucalyptus", 0x87B896), ("lichen", 0x839D85),
+    ]),
+    Group("palette_earth", [
+      ("wine", 0xA3395C), ("brick", 0xB6473B), ("clay", 0xCA6546),
+      ("copper", 0xBF7937), ("ochre", 0xCF982B), ("sand", 0xD5B47E),
+      ("latte", 0xBD9882), ("taupe", 0x927A73), ("stone", 0x81777F),
+    ]),
   ]
+  static let colors = groups.flatMap(\.swatches)
+
   static func color(_ key: String) -> Color {
     color(rgb: rgb(for: key))
   }
@@ -243,6 +284,25 @@ struct AppearanceSettings: View {
   @AppStorage("soundEnabled") var sound = true
   @AppStorage("showInDock") var dock = true
   @AppStorage("runInTray") var tray = true
+  private func swatch(_ key: String, rgb: Int) -> some View {
+    let selected = key == accent
+    let color = Palette.color(rgb: rgb)
+    let name = key.replacingOccurrences(of: "_", with: " ").capitalized
+    let hex = String(format: "#%06X", rgb)
+    return Button { accent = key } label: {
+      ZStack {
+        Circle().fill(color).frame(width: 20, height: 20)
+        if selected {
+          Circle().strokeBorder(color, lineWidth: 1.5)
+          Image(systemName: "checkmark").font(.caption.bold())
+            .foregroundStyle(Palette.foreground(on: rgb))
+        }
+      }.frame(width: 25, height: 25).contentShape(Circle())
+    }.buttonStyle(.plain).help(Text(verbatim: "\(name) · \(hex)"))
+      .accessibilityLabel(Text(verbatim: name))
+      .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+
   var body: some View {
     Section("appearance_and_theme") {
       LanguagePicker()
@@ -251,22 +311,24 @@ struct AppearanceSettings: View {
         Text("theme_light").tag("light")
         Text("theme_dark").tag("dark")
       }.pickerStyle(.segmented)
-      LabeledContent("accent_color") {
-        LazyVGrid(columns: Array(repeating: GridItem(.fixed(24)), count: 9), spacing: 7) {
-          ForEach(Palette.colors, id: \.0) { key, rgb in
-            Button {
-              accent = key
-            } label: {
-              Circle().fill(Palette.color(key)).frame(width: 21, height: 21).overlay {
-                if key == accent {
-                  Image(systemName: "checkmark").font(.caption.bold())
-                    .foregroundStyle(Palette.foreground(on: rgb))
-                }
+      DisclosureGroup {
+        ForEach(Palette.groups, id: \.title) { group in
+          LabeledContent(LocalizedStringKey(group.title)) {
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(25), spacing: 7), count: 9), spacing: 7) {
+              ForEach(group.swatches, id: \.0) { key, rgb in
+                swatch(key, rgb: rgb)
               }
-            }.buttonStyle(.plain).help(key.replacingOccurrences(of: "_", with: " "))
-              .accessibilityLabel(key)
+            }.frame(width: 281)
           }
-        }.frame(width: 286)
+        }
+      } label: {
+        HStack {
+          Text("accent_color")
+          Spacer()
+          Circle().fill(Palette.color(accent)).frame(width: 16, height: 16)
+          Text(verbatim: accent.replacingOccurrences(of: "_", with: " ").capitalized)
+            .foregroundStyle(.secondary).lineLimit(1)
+        }.contentShape(Rectangle())
       }
     }
     GlassSettings()

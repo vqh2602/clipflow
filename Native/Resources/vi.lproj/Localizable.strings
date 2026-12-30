@@ -972,3 +972,10 @@
 "notch_speak" = "Nghe phát âm";
 "notch_stop_voice" = "Dừng đọc";
 "notch_voice_missing" = "Chưa có giọng đọc cho ngôn ngữ này.";
+"palette_classic" = "Cơ bản";
+"palette_pastel" = "Pastel";
+"palette_cosmic" = "Vũ trụ";
+"palette_aurora" = "Cực quang";
+"palette_ocean" = "Đại dương";
+"palette_forest" = "Rừng xanh";
+"palette_earth" = "Đất nung";

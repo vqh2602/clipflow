@@ -974,3 +974,10 @@
 "notch_speak" = "발음 듣기";
 "notch_stop_voice" = "읽기 중지";
 "notch_voice_missing" = "이 언어의 음성이 없습니다.";
+"palette_classic" = "기본";
+"palette_pastel" = "파스텔";
+"palette_cosmic" = "우주";
+"palette_aurora" = "오로라";
+"palette_ocean" = "바다";
+"palette_forest" = "숲";
+"palette_earth" = "대지";

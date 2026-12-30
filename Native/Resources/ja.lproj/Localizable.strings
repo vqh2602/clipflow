@@ -974,3 +974,10 @@
 "notch_speak" = "読み上げ";
 "notch_stop_voice" = "読み上げを停止";
 "notch_voice_missing" = "この言語の音声がありません。";
+"palette_classic" = "定番";
+"palette_pastel" = "パステル";
+"palette_cosmic" = "宇宙";
+"palette_aurora" = "オーロラ";
+"palette_ocean" = "海";
+"palette_forest" = "森";
+"palette_earth" = "大地";

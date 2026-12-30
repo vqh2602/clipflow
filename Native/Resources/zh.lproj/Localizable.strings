@@ -972,3 +972,10 @@
 "notch_speak" = "朗读";
 "notch_stop_voice" = "停止朗读";
 "notch_voice_missing" = "没有可用的语音。";
+"palette_classic" = "经典";
+"palette_pastel" = "柔彩";
+"palette_cosmic" = "宇宙";
+"palette_aurora" = "极光";
+"palette_ocean" = "海洋";
+"palette_forest" = "森林";
+"palette_earth" = "大地";

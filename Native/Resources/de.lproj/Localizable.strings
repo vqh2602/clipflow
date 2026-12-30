@@ -974,3 +974,10 @@
 "notch_speak" = "Anhören";
 "notch_stop_voice" = "Vorlesen stoppen";
 "notch_voice_missing" = "Keine Stimme für diese Sprache verfügbar.";
+"palette_classic" = "Klassisch";
+"palette_pastel" = "Pastell";
+"palette_cosmic" = "Kosmos";
+"palette_aurora" = "Polarlicht";
+"palette_ocean" = "Ozean";
+"palette_forest" = "Wald";
+"palette_earth" = "Erde";
