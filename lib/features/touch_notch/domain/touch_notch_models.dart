@@ -13,6 +13,25 @@ enum PomodoroMode {
   custom,
 }
 
+class NotchScreenInfo {
+  const NotchScreenInfo({
+    this.hasNotch = false,
+    this.topInset = 0.0,
+    this.physicalNotchWidth = 0.0,
+    this.screenWidth = 1800.0,
+    this.screenHeight = 1169.0,
+  });
+
+  final bool hasNotch;
+  final double topInset;
+  final double physicalNotchWidth;
+  final double screenWidth;
+  final double screenHeight;
+
+  double get effectiveNotchWidth =>
+      physicalNotchWidth > 0 ? physicalNotchWidth : 220.0;
+}
+
 class MusicTrack {
   const MusicTrack({
     required this.id,
@@ -26,6 +45,7 @@ class MusicTrack {
     this.isShuffle = false,
     this.isRepeat = false,
     this.source = 'spotify',
+    this.hasMedia = false,
   });
 
   final String id;
@@ -39,6 +59,18 @@ class MusicTrack {
   final bool isShuffle;
   final bool isRepeat;
   final String source;
+  final bool hasMedia;
+
+  static const empty = MusicTrack(
+    id: '',
+    title: '',
+    artist: '',
+    album: '',
+    durationSeconds: 0,
+    positionSeconds: 0,
+    isPlaying: false,
+    hasMedia: false,
+  );
 
   MusicTrack copyWith({
     String? id,
@@ -52,6 +84,7 @@ class MusicTrack {
     bool? isShuffle,
     bool? isRepeat,
     String? source,
+    bool? hasMedia,
   }) {
     return MusicTrack(
       id: id ?? this.id,
@@ -65,6 +98,7 @@ class MusicTrack {
       isShuffle: isShuffle ?? this.isShuffle,
       isRepeat: isRepeat ?? this.isRepeat,
       source: source ?? this.source,
+      hasMedia: hasMedia ?? this.hasMedia,
     );
   }
 }

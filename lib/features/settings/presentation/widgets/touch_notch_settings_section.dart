@@ -254,7 +254,7 @@ class TouchNotchSettingsSection extends ConsumerWidget {
         SettingsGroupWidget(
           children: [
             SwitchRowWidget(
-              title: 'Lịch sử Clipboard (clipbroad)',
+              title: 'Hiển thị lịch sử Clipboard trên Tai thỏ',
               subtitle: 'Lướt xem thẻ nội dung sao chép, bộ lọc danh mục và bấm dán tức thì',
               value: settings.touchNotchShowClipboard,
               onChanged: (val) {
@@ -265,8 +265,9 @@ class TouchNotchSettingsSection extends ConsumerWidget {
               },
             ),
             SwitchRowWidget(
-              title: 'Trình phát nhạc & Sóng nhạc (sóng nhạc)',
-              subtitle: 'Xem ảnh bìa album, điều khiển Spotify/Apple Music và sóng nhạc thời gian thực',
+              title: 'Hiển thị trình phát nhạc trên Tai thỏ',
+              subtitle:
+                  'Xem ảnh bìa album và điều khiển Spotify hoặc Apple Music',
               value: settings.touchNotchShowMusic,
               onChanged: (val) {
                 updateSettings(

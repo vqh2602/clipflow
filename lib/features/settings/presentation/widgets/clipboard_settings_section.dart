@@ -35,17 +35,11 @@ class ClipboardSettingsSection extends ConsumerWidget {
                     .setMonitoring(value);
               },
             ),
-            SwitchRowWidget(
-              title: context.l10n.ignore_duplicates,
-              value: settings.ignoreDuplicates,
-              onChanged: (value) => updateSettings(
-                ref,
-                (current) => current.copyWith(ignoreDuplicates: value),
-              ),
-            ),
             PickerRowWidget<DuplicateBehavior>(
               title: context.l10n.duplicate_behavior,
-              value: settings.duplicateBehavior,
+              value: settings.ignoreDuplicates
+                  ? settings.duplicateBehavior
+                  : DuplicateBehavior.createNew,
               items: {
                 DuplicateBehavior.bringToTop: context.l10n.bring_to_top,
                 DuplicateBehavior.createNew: context.l10n.create_new,
@@ -53,7 +47,10 @@ class ClipboardSettingsSection extends ConsumerWidget {
               },
               onChanged: (value) => updateSettings(
                 ref,
-                (current) => current.copyWith(duplicateBehavior: value),
+                (current) => current.copyWith(
+                  ignoreDuplicates: value != DuplicateBehavior.createNew,
+                  duplicateBehavior: value,
+                ),
               ),
             ),
           ],
@@ -116,6 +113,75 @@ class ClipboardSettingsSection extends ConsumerWidget {
                 (current) => current.copyWith(maxImageMb: value),
               ),
             ),
+          ],
+        ),
+        const SizedBox(height: 22),
+        SettingsGroupWidget(
+          children: [
+            PickerRowWidget<String>(
+              title: context.l10n.translation_language,
+              subtitle: context.l10n.translation_language_sub,
+              value: settings.targetTranslationLanguage,
+              items: const {
+                'vi': 'Tiếng Việt',
+                'en': 'Tiếng Anh (English)',
+                'zh-CN': 'Tiếng Trung (Chinese)',
+                'ja': 'Tiếng Nhật (Japanese)',
+                'ko': 'Tiếng Hàn (Korean)',
+                'fr': 'Tiếng Pháp (French)',
+                'de': 'Tiếng Đức (German)',
+                'es': 'Tiếng Tây Ban Nha (Spanish)',
+                'ru': 'Tiếng Nga (Russian)',
+                'th': 'Tiếng Thái (Thai)',
+              },
+              onChanged: (value) => updateSettings(
+                ref,
+                (current) => current.copyWith(targetTranslationLanguage: value),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 22),
+        CupertinoSectionLabel(context.l10n.cloud_hosting_section),
+        SettingsGroupWidget(
+          children: [
+            PickerRowWidget<String>(
+              title: context.l10n.cloud_provider,
+              subtitle: context.l10n.cloud_provider_sub,
+              value: settings.cloudImageHost,
+              items: {
+                'freeimage': context.l10n.cloud_provider_freeimage,
+                'imgbb': context.l10n.cloud_provider_imgbb,
+                'gdrive': context.l10n.cloud_coming_soon,
+              },
+              onChanged: (value) {
+                if (value == 'gdrive') return;
+                updateSettings(
+                  ref,
+                  (current) => current.copyWith(cloudImageHost: value),
+                );
+              },
+            ),
+            if (settings.cloudImageHost == 'imgbb')
+              TextRowWidget(
+                title: context.l10n.imgbb_api_key,
+                value: settings.imgBbApiKey,
+                placeholder: context.l10n.api_key_placeholder,
+                onChanged: (value) => updateSettings(
+                  ref,
+                  (current) => current.copyWith(imgBbApiKey: value),
+                ),
+              )
+            else
+              TextRowWidget(
+                title: context.l10n.freeimage_api_key,
+                value: settings.freeImageApiKey,
+                placeholder: context.l10n.api_key_placeholder,
+                onChanged: (value) => updateSettings(
+                  ref,
+                  (current) => current.copyWith(freeImageApiKey: value),
+                ),
+              ),
           ],
         ),
       ],

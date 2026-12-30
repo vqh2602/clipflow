@@ -59,11 +59,14 @@ class DesktopIntegrationService with TrayListener {
   bool Function()? _shouldProtectSensitiveWindows;
   DesktopWindowMode _windowMode = DesktopWindowMode.main;
   DesktopWindowMode get windowMode => _windowMode;
+  bool _touchNotchActive = false;
+  bool get touchNotchActive => _touchNotchActive;
   _MainWindowSnapshot? _mainWindowSnapshot;
   Rect? _aiWindowBounds;
   DateTime _ignoreBlurUntil = DateTime.fromMillisecondsSinceEpoch(0);
   bool _trayActive = false;
   bool _globalHotKeysSuspended = false;
+
 
   static const _startupChannel = MethodChannel('launch_at_startup');
   static const _windowChannel = MethodChannel('clipflow/window');
@@ -645,11 +648,7 @@ class DesktopIntegrationService with TrayListener {
   Future<void> toggleTouchNotch({String style = 'macbook_notch'}) async {
     if (!isDesktop) return;
 
-    final isVisible = await windowManager.isVisible();
-    final isMinimized = await windowManager.isMinimized();
-    final isActive = isVisible && !isMinimized;
-
-    if (_windowMode == DesktopWindowMode.touchNotch && isActive) {
+    if (_touchNotchActive) {
       await hideTouchNotch();
       return;
     }
@@ -658,7 +657,6 @@ class DesktopIntegrationService with TrayListener {
   }
 
   Future<void> collapseTouchNotch({String style = 'macbook_notch'}) async {
-    if (_windowMode != DesktopWindowMode.touchNotch) return;
     _onTouchNotchCollapseRequested?.call();
     await updateTouchNotchBounds(isExpanded: false, style: style);
   }
@@ -666,11 +664,14 @@ class DesktopIntegrationService with TrayListener {
   Future<void> updateTouchNotchBounds({
     required bool isExpanded,
     required String style,
+    double? customWidth,
+    double? customHeight,
   }) async {
-    if (_windowMode != DesktopWindowMode.touchNotch) return;
     final isDynamicIsland = style == 'dynamic_island';
-    final targetWidth = isExpanded ? 660.0 : (isDynamicIsland ? 220.0 : 260.0);
-    final targetHeight = isExpanded ? 220.0 : (isDynamicIsland ? 44.0 : 36.0);
+    final targetWidth =
+        customWidth ?? (isExpanded ? 660.0 : (isDynamicIsland ? 220.0 : 260.0));
+    final targetHeight =
+        customHeight ?? (isExpanded ? 220.0 : (isDynamicIsland ? 44.0 : 36.0));
 
     if (Platform.isMacOS && hasWindowPlugin) {
       try {
@@ -679,113 +680,41 @@ class DesktopIntegrationService with TrayListener {
           'height': targetHeight,
           'isDynamicIsland': isDynamicIsland,
         });
-        if (isExpanded) {
-          await windowManager.focus();
-        }
         return;
       } on Object catch (_) {}
-    }
-
-    final targetTop = isDynamicIsland ? 8.0 : 0.0;
-    final displays = await screenRetriever.getAllDisplays();
-    final primary = await screenRetriever.getPrimaryDisplay();
-    final cursor = await screenRetriever.getCursorScreenPoint();
-    final display = displays.firstWhere((item) {
-      final position = item.visiblePosition ?? Offset.zero;
-      final size = item.visibleSize ?? item.size;
-      return (position & size).contains(cursor);
-    }, orElse: () => primary);
-    final screenWidth = display.size.width;
-    final screenX = display.visiblePosition?.dx ?? 0.0;
-
-    final targetPosition = Offset(
-      screenX + (screenWidth - targetWidth) / 2,
-      targetTop,
-    );
-    final targetSize = Size(targetWidth, targetHeight);
-
-    await windowManager.setSize(targetSize);
-    await windowManager.setPosition(targetPosition);
-    if (isExpanded) {
-      await windowManager.focus();
     }
   }
 
   Future<void> showTouchNotch({String style = 'macbook_notch'}) async {
-    if (_windowMode == DesktopWindowMode.touchNotch &&
-        await windowManager.isVisible()) {
-      return;
-    }
-
-    if (_windowMode == DesktopWindowMode.main &&
-        await windowManager.isVisible()) {
-      _mainWindowSnapshot = _MainWindowSnapshot(
-        position: await windowManager.getPosition(),
-        size: await windowManager.getSize(),
-        wasMaximized: await windowManager.isMaximized(),
-        wasFullScreen: await windowManager.isFullScreen(),
-      );
-      if (_mainWindowSnapshot!.wasFullScreen) {
-        await windowManager.setFullScreen(false);
-      }
-      if (_mainWindowSnapshot!.wasMaximized) {
-        await windowManager.unmaximize();
-      }
-    }
-
-    _windowMode = DesktopWindowMode.touchNotch;
-    _ignoreBlurUntil = DateTime.now().add(const Duration(milliseconds: 450));
+    _touchNotchActive = true;
     _onTouchNotchRequested?.call();
 
     final isDynamicIsland = style == 'dynamic_island';
     final initialWidth = isDynamicIsland ? 220.0 : 260.0;
     final initialHeight = isDynamicIsland ? 44.0 : 36.0;
 
-    await windowManager.setMinimumSize(const Size(160, 30));
-    await windowManager.setResizable(false);
-    await windowManager.setAlwaysOnTop(true);
-    await windowManager.setSkipTaskbar(true);
-    if (Platform.isMacOS) {
-      await windowManager.setVisibleOnAllWorkspaces(
-        true,
-        visibleOnFullScreen: true,
-      );
-      await windowManager.setHasShadow(false);
-      await windowManager.setBackgroundColor(const Color(0x00000000));
-    }
-
     if (Platform.isMacOS && hasWindowPlugin) {
-      await _windowChannel.invokeMethod<void>('setTouchNotchMode', {
-        'enabled': true,
-        'width': initialWidth,
-        'height': initialHeight,
-        'isDynamicIsland': isDynamicIsland,
-      });
-    }
-
-    await windowManager.show();
-    await windowManager.focus();
-
-    if (Platform.isMacOS && hasWindowPlugin) {
-      await _windowChannel.invokeMethod<void>('updateNotchBounds', {
-        'width': initialWidth,
-        'height': initialHeight,
-        'isDynamicIsland': isDynamicIsland,
-      });
+      try {
+        await _windowChannel.invokeMethod<void>('setTouchNotchMode', {
+          'enabled': true,
+          'width': initialWidth,
+          'height': initialHeight,
+          'isDynamicIsland': isDynamicIsland,
+        });
+      } on Object catch (_) {}
     }
   }
 
   Future<void> hideTouchNotch() async {
-    if (_windowMode != DesktopWindowMode.touchNotch) return;
-    _windowMode = DesktopWindowMode.hidden;
-    if (isDesktop) {
-      await windowManager.hide();
-    }
+    _touchNotchActive = false;
     if (hasWindowPlugin) {
-      await _windowChannel.invokeMethod<void>('setTouchNotchMode', false);
+      try {
+        await _windowChannel.invokeMethod<void>('setTouchNotchMode', false);
+      } on Object catch (_) {}
     }
     _onTouchNotchDismissed?.call();
   }
+
 
   Future<bool> checkAccessibilityPermission() async {
     if (!hasWindowPlugin) return true;

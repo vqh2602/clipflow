@@ -176,19 +176,6 @@ class _AboutSettingsSectionState extends ConsumerState<AboutSettingsSection> {
         SettingsGroupWidget(
           children: [
             SettingsTileWidget(
-              title: context.l10n.privacy_policy,
-              subtitle: context.l10n.privacy_policy_sub,
-              leading: const Icon(
-                CupertinoIcons.shield_fill,
-                color: CupertinoColors.activeGreen,
-              ),
-              trailing: CupertinoButton(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                onPressed: () => showPrivacyPolicyDialog(context),
-                child: Text(context.l10n.view_policy),
-              ),
-            ),
-            SettingsTileWidget(
               title: context.l10n.open_source_licenses,
               subtitle: context.l10n.licenses_sub,
               leading: const Icon(

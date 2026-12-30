@@ -13,10 +13,15 @@ import 'features/settings/data/settings_repository.dart';
 import 'features/touch_notch/data/touch_notch_providers.dart';
 import 'features/touch_notch/data/touch_notch_service.dart';
 
-Future<void> main() async {
+import 'app/touch_notch_window_app.dart';
+
+Future<void> main([List<String> args = const []]) async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  final isTouchNotchWindow = args.contains('--touch-notch-window');
   final isDesktop = Platform.isMacOS || Platform.isWindows || Platform.isLinux;
-  if (isDesktop) {
+
+  if (isDesktop && !isTouchNotchWindow) {
     await windowManager.ensureInitialized();
     await hotKeyManager.unregisterAll();
     const options = WindowOptions(
@@ -36,6 +41,21 @@ Future<void> main() async {
   final preferences = await SharedPreferences.getInstance();
   final settingsRepository = SettingsRepository(preferences);
   final touchNotchService = TouchNotchService(preferences);
+
+  if (isTouchNotchWindow) {
+    runApp(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(database),
+          settingsRepositoryProvider.overrideWithValue(settingsRepository),
+          touchNotchServiceProvider.overrideWithValue(touchNotchService),
+        ],
+        child: const TouchNotchWindowApp(),
+      ),
+    );
+    return;
+  }
+
   runApp(
     ProviderScope(
       overrides: [
@@ -47,3 +67,4 @@ Future<void> main() async {
     ),
   );
 }
+

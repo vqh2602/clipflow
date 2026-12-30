@@ -5,32 +5,42 @@ import Accessibility
 import Carbon
 import Vision
 
-class MainFlutterWindow: NSWindow {
-  private var standardStyleMask: NSWindow.StyleMask = []
-  private var standardCollectionBehavior: NSWindow.CollectionBehavior = []
-  private var standardBackgroundColor: NSColor = .windowBackgroundColor
-  private var standardIsOpaque = true
-  private var standardHasShadow = true
-  private var standardIsMovable = true
-  private var standardSharingType: NSWindow.SharingType = .readOnly
-  private var previousApplication: NSRunningApplication?
-  private var lastActiveApplication: NSRunningApplication?
-  private var isTouchNotchMode = false
+class TouchNotchPanel: NSPanel {
+  init(contentRect: NSRect) {
+    super.init(
+      contentRect: contentRect,
+      styleMask: [.borderless, .nonactivatingPanel],
+      backing: .buffered,
+      defer: false
+    )
+    self.isOpaque = false
+    self.backgroundColor = .clear
+    self.hasShadow = false
+    self.level = .statusBar
+    self.isMovable = false
+    self.collectionBehavior = [
+      .canJoinAllSpaces,
+      .fullScreenAuxiliary,
+      .stationary,
+      .ignoresCycle,
+    ]
+  }
 
   override var canBecomeKey: Bool {
     return true
   }
 
   override var canBecomeMain: Bool {
-    return true
+    return false
   }
+}
 
-  override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
-    if self.isTouchNotchMode {
-      return frameRect
-    }
-    return super.constrainFrameRect(frameRect, to: screen)
-  }
+class TouchNotchController {
+  static let shared = TouchNotchController()
+  private var panel: TouchNotchPanel?
+  private var engine: FlutterEngine?
+  private var flutterViewController: FlutterViewController?
+  private var lastPanelFrame: NSRect?
 
   private func getNotchScreen() -> NSScreen {
     if #available(macOS 12.0, *) {
@@ -43,14 +53,176 @@ class MainFlutterWindow: NSWindow {
     return NSScreen.screens.first ?? NSScreen.main ?? NSScreen()
   }
 
-  func positionAtNotch(width: CGFloat, height: CGFloat, topOffset: CGFloat) {
+  func positionPanel(width: CGFloat, height: CGFloat, topOffset: CGFloat) {
+    guard let panel = self.panel else { return }
     let screen = self.getNotchScreen()
     let screenFrame = screen.frame
     let x = screenFrame.origin.x + (screenFrame.width - width) / 2.0
     let y = screenFrame.origin.y + screenFrame.height - topOffset - height
     let targetFrame = NSRect(x: x, y: y, width: width, height: height)
-    self.setFrame(targetFrame, display: true, animate: false)
+    if let lastPanelFrame, lastPanelFrame.equalTo(targetFrame) {
+      return
+    }
+    lastPanelFrame = targetFrame
+    panel.setFrame(targetFrame, display: true, animate: false)
   }
+
+  func show(width: CGFloat = 260, height: CGFloat = 36, isDynamicIsland: Bool = false) {
+    let topOffset: CGFloat = isDynamicIsland ? 8.0 : 0.0
+
+    if let panel = self.panel {
+      self.positionPanel(width: width, height: height, topOffset: topOffset)
+      panel.orderFrontRegardless()
+      return
+    }
+
+    let project: FlutterDartProject
+    if let frameworkUrl = Bundle.main.privateFrameworksURL?.appendingPathComponent("App.framework"),
+       let bundle = Bundle(url: frameworkUrl) {
+      project = FlutterDartProject(precompiledDartBundle: bundle)
+    } else if let bundle = Bundle(identifier: "io.flutter.flutter.app") {
+      project = FlutterDartProject(precompiledDartBundle: bundle)
+    } else {
+      project = FlutterDartProject(precompiledDartBundle: nil)
+    }
+    project.dartEntrypointArguments = ["--touch-notch-window"]
+
+    let engine = FlutterEngine(name: "touch_notch_engine", project: project)
+    _ = engine.run(withEntrypoint: nil)
+    self.engine = engine
+
+    let vc = FlutterViewController(engine: engine, nibName: nil, bundle: nil)
+    vc.backgroundColor = .clear
+    self.flutterViewController = vc
+
+    RegisterGeneratedPlugins(registry: vc)
+
+    let notchWindowChannel = FlutterMethodChannel(
+      name: "clipflow/window",
+      binaryMessenger: engine.binaryMessenger
+    )
+    MainFlutterWindow.sharedTouchNotchChannel = notchWindowChannel
+    MainFlutterWindow.setupTouchNotchHandlers(channel: notchWindowChannel)
+
+    let screen = self.getNotchScreen()
+    let screenFrame = screen.frame
+    let x = screenFrame.origin.x + (screenFrame.width - width) / 2.0
+    let y = screenFrame.origin.y + screenFrame.height - topOffset - height
+    let initialFrame = NSRect(x: x, y: y, width: width, height: height)
+
+    let panel = TouchNotchPanel(contentRect: initialFrame)
+    panel.contentViewController = vc
+    self.panel = panel
+
+    self.positionPanel(width: width, height: height, topOffset: topOffset)
+    panel.orderFrontRegardless()
+  }
+
+  func hide() {
+    panel?.orderOut(nil)
+  }
+
+  func updateBounds(width: CGFloat, height: CGFloat, isDynamicIsland: Bool) {
+    let topOffset: CGFloat = isDynamicIsland ? 8.0 : 0.0
+    self.positionPanel(width: width, height: height, topOffset: topOffset)
+  }
+
+
+  func getNotchInfo() -> [String: Any] {
+    let s = self.getNotchScreen()
+    var topInset: CGFloat = 0
+    let width: CGFloat = s.frame.width
+    let height: CGFloat = s.frame.height
+    let x: CGFloat = s.frame.origin.x
+    var physicalNotchWidth: CGFloat = 0
+    if #available(macOS 12.0, *) {
+      topInset = s.safeAreaInsets.top
+      if let left = s.auxiliaryTopLeftArea, let right = s.auxiliaryTopRightArea {
+        physicalNotchWidth = s.frame.width - left.width - right.width
+      } else if topInset > 0 {
+        physicalNotchWidth = 220.0
+      }
+    }
+    return [
+      "x": Double(x),
+      "width": Double(width),
+      "height": Double(height),
+      "topInset": Double(topInset),
+      "hasNotch": topInset > 0,
+      "physicalNotchWidth": Double(physicalNotchWidth),
+    ]
+  }
+}
+
+
+class MainFlutterWindow: NSWindow {
+  static weak var sharedTouchNotchChannel: FlutterMethodChannel?
+  private var standardStyleMask: NSWindow.StyleMask = []
+  private var standardCollectionBehavior: NSWindow.CollectionBehavior = []
+  private var standardBackgroundColor: NSColor = .windowBackgroundColor
+  private var standardIsOpaque = true
+  private var standardHasShadow = true
+  private var standardIsMovable = true
+  private var standardSharingType: NSWindow.SharingType = .readOnly
+  private var previousApplication: NSRunningApplication?
+  private var lastActiveApplication: NSRunningApplication?
+  private var windowChannel: FlutterMethodChannel?
+
+  static func setupTouchNotchHandlers(channel: FlutterMethodChannel) {
+    channel.setMethodCallHandler { call, result in
+      switch call.method {
+      case "updateNotchBounds":
+        guard let args = call.arguments as? [String: Any],
+              let width = (args["width"] as? NSNumber)?.doubleValue,
+              let height = (args["height"] as? NSNumber)?.doubleValue
+        else {
+          result(nil)
+          return
+        }
+        let isDynamicIsland = args["isDynamicIsland"] as? Bool ?? false
+        TouchNotchController.shared.updateBounds(
+          width: CGFloat(width),
+          height: CGFloat(height),
+          isDynamicIsland: isDynamicIsland
+        )
+        result(nil)
+      case "getNotchInfo":
+        result(TouchNotchController.shared.getNotchInfo())
+      case "getMediaState":
+        MainFlutterWindow.fetchCurrentMediaStateAsync(result)
+      case "mediaControl":
+        if let action = call.arguments as? String {
+          MainFlutterWindow.handleMediaControlStatic(action: action)
+          result(true)
+        } else if let args = call.arguments as? [String: Any], let action = args["action"] as? String {
+          let position = args["position"] as? Double
+          MainFlutterWindow.handleMediaControlStatic(action: action, position: position)
+          result(true)
+        } else {
+          result(nil)
+        }
+      case "openMediaApp":
+        guard let app = call.arguments as? String else {
+          result(false)
+          return
+        }
+        MainFlutterWindow.openMediaAppStatic(app: app)
+        result(true)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
+
+  override var canBecomeKey: Bool {
+    return true
+  }
+
+  override var canBecomeMain: Bool {
+    return true
+  }
+
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -71,6 +243,19 @@ class MainFlutterWindow: NSWindow {
       self,
       selector: #selector(handleAppActivation(_:)),
       name: NSWorkspace.didActivateApplicationNotification,
+      object: nil
+    )
+
+    DistributedNotificationCenter.default().addObserver(
+      self,
+      selector: #selector(handleMediaPlaybackNotification(_:)),
+      name: NSNotification.Name("com.spotify.client.PlaybackStateChanged"),
+      object: nil
+    )
+    DistributedNotificationCenter.default().addObserver(
+      self,
+      selector: #selector(handleMediaPlaybackNotification(_:)),
+      name: NSNotification.Name("com.apple.Music.playerInfo"),
       object: nil
     )
 
@@ -265,6 +450,7 @@ class MainFlutterWindow: NSWindow {
       name: "clipflow/window",
       binaryMessenger: flutterViewController.engine.binaryMessenger
     )
+    self.windowChannel = windowChannel
     windowChannel.setMethodCallHandler { [weak self] call, result in
       guard let self else {
         result(FlutterMethodNotImplemented)
@@ -332,42 +518,14 @@ class MainFlutterWindow: NSWindow {
           isDynamicIsland = dict["isDynamicIsland"] as? Bool ?? false
         }
 
-        self.isTouchNotchMode = enabled
         if enabled {
-          if
-            let frontmostApplication = NSWorkspace.shared.frontmostApplication,
-            frontmostApplication.processIdentifier != ProcessInfo.processInfo.processIdentifier
-          {
-            self.previousApplication = frontmostApplication
-            self.lastActiveApplication = frontmostApplication
-          }
-          flutterViewController.backgroundColor = .clear
-          self.styleMask = [.borderless]
-          self.isOpaque = false
-          self.backgroundColor = .clear
-          self.hasShadow = false
-          self.isMovable = false
-          self.level = .statusBar
-          self.hidesOnDeactivate = false
-          self.collectionBehavior = [
-            .canJoinAllSpaces,
-            .fullScreenAuxiliary,
-            .stationary,
-            .ignoresCycle,
-          ]
-
-          let topOffset: CGFloat = isDynamicIsland ? 8.0 : 0.0
-          self.positionAtNotch(width: width, height: height, topOffset: topOffset)
+          TouchNotchController.shared.show(
+            width: width,
+            height: height,
+            isDynamicIsland: isDynamicIsland
+          )
         } else {
-          flutterViewController.backgroundColor = .windowBackgroundColor
-          self.styleMask = self.standardStyleMask
-          self.isOpaque = self.standardIsOpaque
-          self.backgroundColor = self.standardBackgroundColor
-          self.hasShadow = self.standardHasShadow
-          self.isMovable = self.standardIsMovable
-          self.level = .normal
-          self.hidesOnDeactivate = false
-          self.collectionBehavior = self.standardCollectionBehavior
+          TouchNotchController.shared.hide()
         }
         result(nil)
       case "updateNotchBounds":
@@ -379,31 +537,14 @@ class MainFlutterWindow: NSWindow {
           return
         }
         let isDynamicIsland = args["isDynamicIsland"] as? Bool ?? false
-        let topOffset: CGFloat = isDynamicIsland ? 8.0 : 0.0
-        self.positionAtNotch(width: CGFloat(width), height: CGFloat(height), topOffset: topOffset)
+        TouchNotchController.shared.updateBounds(
+          width: CGFloat(width),
+          height: CGFloat(height),
+          isDynamicIsland: isDynamicIsland
+        )
         result(nil)
       case "getNotchInfo":
-        let mouseLoc = NSEvent.mouseLocation
-        let targetScreen = NSScreen.screens.first(where: { NSMouseInRect(mouseLoc, $0.frame, false) }) ?? NSScreen.main ?? NSScreen.screens.first
-        var topInset: CGFloat = 0
-        var width: CGFloat = 1728
-        var height: CGFloat = 1117
-        var x: CGFloat = 0
-        if let s = targetScreen {
-          width = s.frame.width
-          height = s.frame.height
-          x = s.frame.origin.x
-          if #available(macOS 12.0, *) {
-            topInset = s.safeAreaInsets.top
-          }
-        }
-        result([
-          "x": Double(x),
-          "width": Double(width),
-          "height": Double(height),
-          "topInset": Double(topInset),
-          "hasNotch": topInset > 0,
-        ])
+        result(TouchNotchController.shared.getNotchInfo())
       case "setShowInDock":
         guard let show = call.arguments as? Bool else {
           result(
@@ -497,12 +638,25 @@ class MainFlutterWindow: NSWindow {
           }
         }
         result(nil)
+      case "getMediaState":
+        Self.fetchCurrentMediaStateAsync(result)
       case "mediaControl":
-        guard let action = call.arguments as? String else {
+        if let action = call.arguments as? String {
+          self.handleMediaControl(action: action)
+          result(true)
+        } else if let args = call.arguments as? [String: Any], let action = args["action"] as? String {
+          let position = args["position"] as? Double
+          self.handleMediaControl(action: action, position: position)
+          result(true)
+        } else {
           result(nil)
+        }
+      case "openMediaApp":
+        guard let app = call.arguments as? String else {
+          result(false)
           return
         }
-        self.handleMediaControl(action: action)
+        self.openMediaApp(app: app)
         result(true)
       default:
         result(FlutterMethodNotImplemented)
@@ -749,23 +903,239 @@ class MainFlutterWindow: NSWindow {
     }
   }
 
-  private func handleMediaControl(action: String) {
-    let script: String
-    switch action {
-    case "play":
-      script = "tell application \"Spotify\" to play"
-    case "pause":
-      script = "tell application \"Spotify\" to pause"
-    case "next":
-      script = "tell application \"Spotify\" to next track"
-    case "previous":
-      script = "tell application \"Spotify\" to previous track"
-    default:
-      return
+  private static let spotifyScript: NSAppleScript? = {
+    let script = """
+    tell application "Spotify"
+      set pState to (player state as string)
+      if pState is "playing" or pState is "paused" then
+        try
+          set tName to (name of current track)
+          set tArtist to (artist of current track)
+          set tAlbum to (album of current track)
+          set tDuration to ((duration of current track) / 1000)
+          set tPos to (player position)
+          return pState & "|||" & tName & "|||" & tArtist & "|||" & tAlbum & "|||" & (tDuration as string) & "|||" & (tPos as string)
+        on error
+          return "stopped|||||||||"
+        end try
+      else
+        return "stopped|||||||||"
+      end if
+    end tell
+    """
+    let s = NSAppleScript(source: script)
+    s?.compileAndReturnError(nil)
+    return s
+  }()
+
+  private static let mediaScriptQueue = DispatchQueue(
+    label: "com.clipflow.media-script",
+    qos: .utility
+  )
+
+  private static let musicScript: NSAppleScript? = {
+    let script = """
+    tell application "Music"
+      set pState to (player state as string)
+      if pState is "playing" or pState is "paused" then
+        try
+          set tName to (name of current track)
+          set tArtist to (artist of current track)
+          set tAlbum to (album of current track)
+          set tDuration to (duration of current track)
+          set tPos to (player position)
+          return pState & "|||" & tName & "|||" & tArtist & "|||" & tAlbum & "|||" & (tDuration as string) & "|||" & (tPos as string)
+        on error
+          return "stopped|||||||||"
+        end try
+      else
+        return "stopped|||||||||"
+      end if
+    end tell
+    """
+    let s = NSAppleScript(source: script)
+    s?.compileAndReturnError(nil)
+    return s
+  }()
+
+  static func fetchSpotifyStateStatic() -> [String: Any]? {
+    guard !NSRunningApplication.runningApplications(withBundleIdentifier: "com.spotify.client").isEmpty else {
+      return nil
     }
-    if let scriptObject = NSAppleScript(source: script) {
-      var errorDict: NSDictionary?
-      scriptObject.executeAndReturnError(&errorDict)
+    var errorDict: NSDictionary?
+    if let scriptObj = spotifyScript {
+      let output = scriptObj.executeAndReturnError(&errorDict)
+      if errorDict == nil, let val = output.stringValue {
+        let parts = val.components(separatedBy: "|||")
+        let state = parts[0]
+        if state == "playing" || state == "paused" {
+          return [
+            "hasMedia": true,
+            "isPlaying": state == "playing",
+            "title": parts.count > 1 ? parts[1] : "",
+            "artist": parts.count > 2 ? parts[2] : "",
+            "album": parts.count > 3 ? parts[3] : "",
+            "durationSeconds": parts.count > 4 ? Int(Double(parts[4]) ?? 0) : 0,
+            "positionSeconds": parts.count > 5 ? Int(Double(parts[5]) ?? 0) : 0,
+            "source": "spotify"
+          ]
+        }
+      }
+    }
+    return nil
+  }
+
+  static func fetchMusicStateStatic() -> [String: Any]? {
+    guard !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Music").isEmpty else {
+      return nil
+    }
+    var errorDict: NSDictionary?
+    if let scriptObj = musicScript {
+      let output = scriptObj.executeAndReturnError(&errorDict)
+      if errorDict == nil, let val = output.stringValue {
+        let parts = val.components(separatedBy: "|||")
+        let state = parts[0]
+        if state == "playing" || state == "paused" {
+          return [
+            "hasMedia": true,
+            "isPlaying": state == "playing",
+            "title": parts.count > 1 ? parts[1] : "",
+            "artist": parts.count > 2 ? parts[2] : "",
+            "album": parts.count > 3 ? parts[3] : "",
+            "durationSeconds": parts.count > 4 ? Int(Double(parts[4]) ?? 0) : 0,
+            "positionSeconds": parts.count > 5 ? Int(Double(parts[5]) ?? 0) : 0,
+            "source": "music"
+          ]
+        }
+      }
+    }
+    return nil
+  }
+
+  static func fetchCurrentMediaStateStatic() -> [String: Any] {
+    let spotify = fetchSpotifyStateStatic()
+    if let spotify, (spotify["isPlaying"] as? Bool) == true {
+      return spotify
+    }
+    let music = fetchMusicStateStatic()
+    if let music, (music["isPlaying"] as? Bool) == true {
+      return music
+    }
+    if let spotify {
+      return spotify
+    }
+    if let music {
+      return music
+    }
+    return [
+      "hasMedia": false,
+      "isPlaying": false,
+      "title": "",
+      "artist": "",
+      "album": "",
+      "durationSeconds": 0,
+      "positionSeconds": 0,
+      "source": "none"
+    ]
+  }
+
+  static func fetchCurrentMediaStateAsync(
+    _ completion: @escaping ([String: Any]) -> Void
+  ) {
+    mediaScriptQueue.async {
+      let mediaState = fetchCurrentMediaStateStatic()
+      DispatchQueue.main.async {
+        completion(mediaState)
+      }
+    }
+  }
+
+  private func fetchCurrentMediaState() -> [String: Any] {
+    return Self.fetchCurrentMediaStateStatic()
+  }
+
+  static func handleMediaControlStatic(action: String, position: Double? = nil) {
+    mediaScriptQueue.async {
+      let spotifyRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.spotify.client").isEmpty
+      let musicRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Music").isEmpty
+
+      let mediaState = fetchCurrentMediaStateStatic()
+      let source = mediaState["source"] as? String
+      let targetApp: String?
+      if source == "spotify" {
+        targetApp = "Spotify"
+      } else if source == "music" {
+        targetApp = "Music"
+      } else if spotifyRunning {
+        targetApp = "Spotify"
+      } else if musicRunning {
+        targetApp = "Music"
+      } else {
+        targetApp = nil
+      }
+
+      guard let app = targetApp else { return }
+
+      var script: String?
+      switch action {
+      case "play":
+        script = "tell application \"\(app)\" to play"
+      case "pause":
+        script = "tell application \"\(app)\" to pause"
+      case "playpause", "toggle":
+        script = "tell application \"\(app)\" to playpause"
+      case "next":
+        script = "tell application \"\(app)\" to next track"
+      case "previous":
+        script = "tell application \"\(app)\" to previous track"
+      case "seek":
+        if let pos = position {
+          script = "tell application \"\(app)\" to set player position to \(pos)"
+        }
+      default:
+        break
+      }
+
+      if let script, let scriptObject = NSAppleScript(source: script) {
+        var errorDict: NSDictionary?
+        scriptObject.executeAndReturnError(&errorDict)
+      }
+
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+        broadcastMediaState()
+      }
+    }
+  }
+
+  private func handleMediaControl(action: String, position: Double? = nil) {
+    Self.handleMediaControlStatic(action: action, position: position)
+  }
+
+  static func openMediaAppStatic(app: String) {
+    let bundleId = app == "spotify" ? "com.spotify.client" : "com.apple.Music"
+    if let appUrl = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) {
+      let config = NSWorkspace.OpenConfiguration()
+      NSWorkspace.shared.openApplication(at: appUrl, configuration: config, completionHandler: nil)
+    }
+  }
+
+  private func openMediaApp(app: String) {
+    Self.openMediaAppStatic(app: app)
+  }
+
+  static func broadcastMediaState() {
+    fetchCurrentMediaStateAsync { mediaState in
+      sharedTouchNotchChannel?.invokeMethod("onMediaStateChanged", arguments: mediaState)
+      if NSApplication.shared.delegate is AppDelegate,
+         let mainWindow = NSApplication.shared.windows.first(where: { $0 is MainFlutterWindow }) as? MainFlutterWindow {
+        mainWindow.windowChannel?.invokeMethod("onMediaStateChanged", arguments: mediaState)
+      }
+    }
+  }
+
+  @objc private func handleMediaPlaybackNotification(_ notification: Notification) {
+    DispatchQueue.main.async {
+      Self.broadcastMediaState()
     }
   }
 }

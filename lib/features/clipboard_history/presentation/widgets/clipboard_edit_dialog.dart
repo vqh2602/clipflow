@@ -8,6 +8,7 @@ import 'package:image/image.dart' as img;
 
 import '../../../../app/providers.dart';
 import '../../../../core/ui/cupertino_components.dart';
+import '../../../../core/ui/image_annotation_editor.dart';
 import '../../../../core/utils/color_parser.dart';
 import '../../domain/clipboard_content_type.dart';
 import '../../domain/clipboard_item.dart';
@@ -56,6 +57,7 @@ class _ClipboardEditDialogState extends ConsumerState<_ClipboardEditDialog> {
   late final TextEditingController _controller;
   Uint8List? _imageBytes;
   img.Image? _decodedImage;
+  final GlobalKey<ImageAnnotationEditorState> _imageEditorKey = GlobalKey();
   int _quarterTurns = 0;
   bool _saving = false;
   bool _imageLoadFailed = false;
@@ -82,11 +84,17 @@ class _ClipboardEditDialogState extends ConsumerState<_ClipboardEditDialog> {
 
   void _loadImage() {
     final path = widget.item.imagePath;
-    if (path == null || path.isEmpty) return;
+    if (path == null || path.isEmpty) {
+      _imageLoadFailed = true;
+      return;
+    }
     try {
       final bytes = File(path).readAsBytesSync();
       final decoded = img.decodeImage(bytes);
-      if (decoded == null) return;
+      if (decoded == null) {
+        _imageLoadFailed = true;
+        return;
+      }
       _imageBytes = bytes;
       _decodedImage = decoded;
     } on Object {
@@ -104,11 +112,20 @@ class _ClipboardEditDialogState extends ConsumerState<_ClipboardEditDialog> {
       Uint8List? editedImageBytes;
       if (_isImage) {
         final source = _decodedImage!;
-        final edited = _quarterTurns == 0
-            ? source
-            : img.copyRotate(source, angle: _quarterTurns * 90);
-        editedImageBytes = Uint8List.fromList(img.encodePng(edited));
+        final editor = _imageEditorKey.currentState;
+        if (editor?.hasAnnotations == true) {
+          editedImageBytes = await editor!.exportPng();
+          if (editedImageBytes == null) {
+            throw StateError('Could not render the edited image.');
+          }
+        } else {
+          final edited = _quarterTurns == 0
+              ? source
+              : img.copyRotate(source, angle: _quarterTurns * 90);
+          editedImageBytes = Uint8List.fromList(img.encodePng(edited));
+        }
       }
+      if (!mounted) return;
       final updated = await ref
           .read(historyControllerProvider.notifier)
           .updateItemContent(
@@ -146,7 +163,9 @@ class _ClipboardEditDialogState extends ConsumerState<_ClipboardEditDialog> {
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720, maxHeight: 560),
+          constraints: _isImage
+              ? const BoxConstraints(maxWidth: 920, maxHeight: 680)
+              : const BoxConstraints(maxWidth: 720, maxHeight: 560),
           child: CupertinoPopupSurface(
             isSurfacePainted: true,
             child: Container(
@@ -236,13 +255,16 @@ class _ClipboardEditDialogState extends ConsumerState<_ClipboardEditDialog> {
             color: resolveColor(context, ClipFlowColors.border),
           ),
         ),
-        child: _imageBytes == null
-            ? const Center(child: CupertinoActivityIndicator())
-            : Padding(
-                padding: const EdgeInsets.all(10),
-                child: RotatedBox(
+        child: _imageLoadFailed
+            ? Center(child: Text(context.l10n.image_not_found))
+            : AbsorbPointer(
+                absorbing: _saving,
+                child: ImageAnnotationEditor(
+                  key: _imageEditorKey,
+                  imageBytes: _imageBytes!,
+                  pixelWidth: _decodedImage!.width,
+                  pixelHeight: _decodedImage!.height,
                   quarterTurns: _quarterTurns,
-                  child: Image.memory(_imageBytes!, fit: BoxFit.contain),
                 ),
               ),
       );

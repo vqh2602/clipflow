@@ -72,14 +72,12 @@ class _ClipFlowAppState extends ConsumerState<ClipFlowApp>
               ref.read(aiWindowModeProvider.notifier).state = true;
             },
             onTouchNotchRequested: () {
-              router.go('/');
-              ref.read(quickPanelModeProvider.notifier).state = false;
-              ref.read(aiWindowModeProvider.notifier).state = false;
               ref.read(touchNotchModeProvider.notifier).state = true;
             },
             onTouchNotchDismissed: () {
               ref.read(touchNotchModeProvider.notifier).state = false;
             },
+
             onTouchNotchCollapseRequested: () {
               ref.read(touchNotchExpandedProvider.notifier).state = false;
               final settings = ref.read(settingsControllerProvider);
@@ -120,13 +118,14 @@ class _ClipFlowAppState extends ConsumerState<ClipFlowApp>
             .read(desktopIntegrationProvider)
             .setCaptureProtection(settings.hideDuringScreenSharing),
       );
-      if (Platform.isMacOS && settings.touchNotchEnabled && settings.runInTray) {
+      if (Platform.isMacOS && settings.touchNotchEnabled) {
         unawaited(
           ref.read(desktopIntegrationProvider).showTouchNotch(
                 style: settings.touchNotchStyle,
               ),
         );
       }
+
     });
   }
 
@@ -142,26 +141,12 @@ class _ClipFlowAppState extends ConsumerState<ClipFlowApp>
 
   @override
   void onWindowClose() async {
-    final settings = ref.read(settingsControllerProvider);
     final desktop = ref.read(desktopIntegrationProvider);
-    if (desktop.windowMode == DesktopWindowMode.touchNotch) {
-      ref.read(touchNotchExpandedProvider.notifier).state = false;
-      await desktop.updateTouchNotchBounds(
-        isExpanded: false,
-        style: settings.touchNotchStyle,
-      );
-      return;
-    }
-    if (Platform.isMacOS && settings.touchNotchEnabled) {
-      await desktop.showTouchNotch(
-        style: settings.touchNotchStyle,
-      );
-      return;
-    }
     if (await windowManager.isPreventClose()) {
       await desktop.handleWindowClose();
     }
   }
+
 
   @override
   void onWindowBlur() {

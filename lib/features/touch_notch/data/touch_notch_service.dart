@@ -14,6 +14,53 @@ class TouchNotchService {
   static const _eventsKey = 'clipflow.touch_notch.events.v1';
   static const _notesKey = 'clipflow.touch_notch.notes.v1';
   static const _windowChannel = MethodChannel('clipflow/window');
+  void Function(Map<String, dynamic>)? _mediaStateListener;
+
+  void setMediaStateListener(void Function(Map<String, dynamic>) listener) {
+    _mediaStateListener = listener;
+    _windowChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onMediaStateChanged') {
+        if (call.arguments is Map) {
+          final map = Map<String, dynamic>.from(call.arguments as Map);
+          _mediaStateListener?.call(map);
+        }
+      }
+    });
+  }
+
+  Future<Map<String, dynamic>?> getMediaState() async {
+    if (!Platform.isMacOS) return null;
+    try {
+      final res = await _windowChannel.invokeMethod<dynamic>('getMediaState');
+      if (res is Map) {
+        return Map<String, dynamic>.from(res);
+      }
+    } on Object {
+      // Return null on failure
+    }
+    return null;
+  }
+
+  Future<NotchScreenInfo> getNotchInfo() async {
+    if (!Platform.isMacOS) return const NotchScreenInfo();
+    try {
+      final res = await _windowChannel.invokeMethod<dynamic>('getNotchInfo');
+      if (res is Map) {
+        final map = Map<String, dynamic>.from(res);
+        return NotchScreenInfo(
+          hasNotch: map['hasNotch'] as bool? ?? false,
+          topInset: (map['topInset'] as num?)?.toDouble() ?? 0.0,
+          physicalNotchWidth:
+              (map['physicalNotchWidth'] as num?)?.toDouble() ?? 0.0,
+          screenWidth: (map['width'] as num?)?.toDouble() ?? 1800.0,
+          screenHeight: (map['height'] as num?)?.toDouble() ?? 1169.0,
+        );
+      }
+    } on Object {
+      // Fallback to default
+    }
+    return const NotchScreenInfo();
+  }
 
   // --- Music & Media ---
   List<MusicTrack> getSampleTracks() {
@@ -24,9 +71,10 @@ class TouchNotchService {
         artist: 'Taylor Swift',
         album: 'The Life of a Poet',
         durationSeconds: 208,
-        positionSeconds: 87,
-        isPlaying: true,
+        positionSeconds: 0,
+        isPlaying: false,
         source: 'spotify',
+        hasMedia: false,
       ),
       const MusicTrack(
         id: 'track-2',
@@ -34,9 +82,10 @@ class TouchNotchService {
         artist: 'Taylor Swift',
         album: 'Midnights',
         durationSeconds: 174,
-        positionSeconds: 45,
+        positionSeconds: 0,
         isPlaying: false,
         source: 'spotify',
+        hasMedia: false,
       ),
       const MusicTrack(
         id: 'track-3',
@@ -44,19 +93,36 @@ class TouchNotchService {
         artist: 'The Weeknd, Daft Punk',
         album: 'Starboy',
         durationSeconds: 230,
-        positionSeconds: 110,
+        positionSeconds: 0,
         isPlaying: false,
         source: 'spotify',
+        hasMedia: false,
       ),
     ];
   }
 
-  Future<void> sendMediaKey(String action) async {
+  Future<void> sendMediaKey(String action, {double? position}) async {
     if (!Platform.isMacOS) return;
     try {
-      await _windowChannel.invokeMethod('mediaControl', action);
+      if (position != null) {
+        await _windowChannel.invokeMethod('mediaControl', {
+          'action': action,
+          'position': position,
+        });
+      } else {
+        await _windowChannel.invokeMethod('mediaControl', action);
+      }
     } on Object {
-      // Graceful fallback to in-app simulated player
+      // Graceful fallback
+    }
+  }
+
+  Future<void> openMediaApp(String app) async {
+    if (!Platform.isMacOS) return;
+    try {
+      await _windowChannel.invokeMethod('openMediaApp', app);
+    } on Object {
+      // Graceful fallback
     }
   }
 

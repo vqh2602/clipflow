@@ -1,0 +1,44 @@
+name: ClipFlow
+settings:
+  base:
+    GENERATE_INFOPLIST_FILE: YES
+    SWIFT_VERSION: "5.0"
+    CODE_SIGN_IDENTITY: "-"
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+packages:
+  LlamaRuntime:
+    path: LlamaRuntime
+targets:
+  ClipFlow:
+    platform: macOS
+    type: application
+    sources: [Sources, Assets.xcassets, Resources]
+    dependencies:
+      - package: LlamaRuntime
+    info:
+      path: Info.plist
+      properties:
+        NSBonjourServices: ["_clipflow._tcp"]
+        NSLocalNetworkUsageDescription: Find and pair nearby ClipFlow devices to sync clipboard items.
+        NSAppleEventsUsageDescription: ClipFlow controls playback from Touch Notch.
+        CFBundleShortVersionString: "3.0.1"
+        CFBundleVersion: "31"
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.clipflow.native
+      ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      GENERATE_INFOPLIST_FILE: NO
+  ClipFlowTests:
+    platform: macOS
+    type: bundle.unit-test
+    sources: [Tests]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.clipflow.native.tests
+    dependencies:
+      - target: ClipFlow
+schemes:
+  ClipFlow:
+    build:
+      targets:
+        ClipFlow: all
+    test:
+      targets: [ClipFlowTests]
