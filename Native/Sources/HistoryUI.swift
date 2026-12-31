@@ -46,12 +46,13 @@ extension Library {
   }
 
   func hasOtherFolderClaims(_ name: String) -> Bool {
-    folderIDs?[name] != nil || sharedNames?.values.contains(name) == true
+    protection(name) != nil || folderIDs?[name] != nil || sharedNames?.values.contains(name) == true
   }
 
   mutating func changeFolder(_ old: String, to new: String?, preserveID: Bool = true) {
     let priorID = folderID(old)
     guard folders.remove(old) != nil else { return }
+    if new == nil { collectionLocks?.removeValue(forKey: priorID) }
     folderIDs?.removeValue(forKey: old)
     let icon = folderIcons?.removeValue(forKey: old)
     let order = folderSortOrders?.removeValue(forKey: old)
@@ -83,6 +84,78 @@ struct ClipboardReference: Transferable {
     } importing: { data in
       Self(payload: String(decoding: data, as: UTF8.self))
     }.visibility(.ownProcess)
+  }
+}
+
+// A receiving text field normally requests just one string, even if files
+// occur between the selected lines. Never treat image captions or file paths as text.
+struct ClipboardSelection {
+  let textClips: [Clip]
+  let attachments: [Clip]
+  var text: String? { textClips.isEmpty ? nil : textClips.map(\.content).joined(separator: "\n") }
+
+  enum Mode { case text, files, combined, chat }
+  var mixed: Bool { !textClips.isEmpty && !attachments.isEmpty }
+
+  func mode(paste: Bool, bundle: String?, name: String? = nil, chat: Bool) -> Mode {
+    if attachments.isEmpty { return .text }
+    if textClips.isEmpty { return .files }
+    guard paste else { return .combined }
+    let app = bundle?.lowercased() ?? ""
+    if app == "com.apple.finder" { return .files }
+    if chat || Self.chatApp(bundle: bundle, name: name) { return .chat }
+    if ["com.apple.textedit", "com.apple.terminal", "com.googlecode.iterm2",
+        "com.apple.dt.xcode", "com.microsoft.vscode", "com.todesktop.230313mzl4w4u92"].contains(app) {
+      return .text
+    }
+    return .combined
+  }
+
+  static func chatApp(bundle: String?, name: String?) -> Bool {
+    let app = bundle?.lowercased() ?? ""
+    return ["zalo", "telegram", "chatgpt", "codex"].contains(name?.lowercased() ?? "")
+      || ["com.openai.codex", "com.openai.chat", "com.tinyspeck.slackmacgap",
+                "com.hnc.discord", "org.telegram.desktop", "ru.keepcoder.telegram",
+                "com.zing.zalo", "com.vng.zalo", "net.whatsapp.whatsapp"].contains(app)
+  }
+
+  init(_ items: [Clip]) {
+    var lines = [Clip]()
+    var media = [Clip]()
+    for item in items {
+      if item.image != nil || item.kind == "image" || item.kind == "file" {
+        media.append(item)
+      } else {
+        lines.append(item)
+      }
+    }
+    textClips = lines
+    attachments = media
+  }
+}
+
+struct MixedPasteMenu: View {
+  let store: Store
+  let items: [Clip]
+  var finish: () -> Void = {}
+
+  var body: some View {
+    let selection = ClipboardSelection(items)
+    if selection.mixed {
+      Menu {
+        Button("paste_chat", systemImage: "message") {
+          if store.transferSelection(items, paste: true, chat: true) { finish() }
+        }
+        Button("paste_text_only", systemImage: "text.alignleft") {
+          if store.transferSelection(selection.textClips, paste: true) { finish() }
+        }
+        Button("paste_attachments_only", systemImage: "paperclip") {
+          if store.transferSelection(selection.attachments, paste: true, attachmentsOnly: true) { finish() }
+        }
+      } label: {
+        Image(systemName: "chevron.down.circle").frame(width: 24, height: 26)
+      }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("paste_options")
+    }
   }
 }
 
@@ -152,19 +225,25 @@ struct ClipboardDrag: Transferable {
     }
 
     func fileURL() throws -> URL {
-      let manager = FileManager.default
-      if let cachedURL, manager.isReadableFile(atPath: cachedURL.path) { return cachedURL }
-      // Preserve an animated GIF for file upload. PNG-only editors get its first frame.
-      let data = type == .gif ? bytes : try png()
-      let ext = type == .gif ? "gif" : "png"
-      try manager.createDirectory(at: directory, withIntermediateDirectories: true,
-                                  attributes: [.posixPermissions: 0o700])
-      let url = directory.appending(path: "ClipFlow-\(UUID().uuidString).\(ext)")
-      try data.write(to: url, options: .atomic)
+      if let cachedURL, FileManager.default.isReadableFile(atPath: cachedURL.path) { return cachedURL }
+      let url = try ClipboardDrag.temporaryImage(bytes, type: type)
       cachedURL = url
-      scheduleRemoval(url, after: 3600)
       return url
     }
+  }
+
+  static func temporaryImage(_ bytes: Data, type: UTType) throws -> URL {
+    let data: Data
+    if type == .gif || type == .png { data = bytes }
+    else if let png = PictureMetadata.firstFramePNG(bytes) { data = png }
+    else { throw CocoaError(.fileReadCorruptFile) }
+    let ext = type == .gif ? "gif" : "png"
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+      attributes: [.posixPermissions: 0o700])
+    let url = directory.appending(path: "ClipFlow-\(UUID().uuidString).\(ext)")
+    try data.write(to: url, options: .atomic)
+    scheduleRemoval(url, after: 3600)
+    return url
   }
 
   private func png() async throws -> Data {
@@ -201,25 +280,129 @@ struct ClipboardDrag: Transferable {
     return try await image.fileURL()
   }
 
+  private static let batchPrefix = "clipflow-batch:"
+
+  static func batch(_ clips: [Clip]) -> [Self] {
+    let selection = ClipboardSelection(clips)
+    var output = [Self]()
+    if let text = selection.text {
+      let ids = (try? JSONEncoder().encode(selection.textClips.map(\.id))) ?? Data()
+      let reference = ClipboardReference(payload: batchPrefix + String(decoding: ids, as: UTF8.self))
+      output.append(Self(reference: reference, file: nil, image: nil, text: text))
+    }
+    for clip in selection.attachments { output += items(for: clip) }
+    return output
+  }
+
   static func ids(from payloads: [String]) -> Set<String> {
-    Set(
-      payloads.compactMap { payload in
-        guard payload.hasPrefix(prefix), payload.count > prefix.count else { return nil }
-        return String(payload.dropFirst(prefix.count))
-      })
+    var ids = Set<String>()
+    for payload in payloads {
+      if payload.hasPrefix(prefix), payload.count > prefix.count {
+        ids.insert(String(payload.dropFirst(prefix.count)))
+      } else if payload.hasPrefix(batchPrefix),
+                let group = try? JSONDecoder().decode([String].self, from: Data(payload.dropFirst(batchPrefix.count).utf8)) {
+        ids.formUnion(group)
+      }
+    }
+    return ids
   }
 }
 
 extension View {
-  @ViewBuilder func clipboardDrag(_ item: Clip) -> some View {
-    if #available(macOS 26.0, *), item.kind == "file", item.content.contains(where: \.isNewline) {
+  @ViewBuilder func clipboardDrag(_ item: Clip, group: [Clip] = [], store: Store) -> some View {
+    if group.count > 1 && ClipboardSelection(group).mixed {
+      self.background { BatchDragSource(clips: group, store: store) }
+    } else if #available(macOS 26.0, *), group.count > 1 || (item.kind == "file" && item.content.contains(where: \.isNewline)) {
       self.draggable(containerItemID: ClipboardDrag.payload(for: item))
         .dragContainer(for: ClipboardDrag.self, itemID: \.dragID) { (_: String) in
-          ClipboardDrag.items(for: item)
+          group.count > 1 ? ClipboardDrag.batch(group) : ClipboardDrag.items(for: item)
         }
+    } else if group.count > 1 {
+      self.background { BatchDragSource(clips: group, store: store) }
     } else {
       self.draggable(ClipboardDrag.items(for: item)[0])
     }
+  }
+}
+
+// Mixed drops need AppKit's screen coordinates and source identity.
+// On macOS 14–15 SwiftUI also exports only one Transferable per drag.
+private struct BatchDragSource: NSViewRepresentable {
+  let clips: [Clip]
+  let store: Store
+  func makeNSView(context: Context) -> Source { Source() }
+  func updateNSView(_ view: Source, context: Context) { view.clips = clips; view.store = store }
+  static func dismantleNSView(_ view: Source, coordinator: ()) { view.stop() }
+
+  final class Source: NSView, NSDraggingSource {
+    var clips = [Clip]()
+    weak var store: Store?
+    private var chatDrop: ChatDrop?
+    private var monitor: Any?
+    private var origin: NSPoint?
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    func stop() {
+      if let monitor { NSEvent.removeMonitor(monitor) }
+      monitor = nil
+      origin = nil
+      chatDrop?.hide()
+      chatDrop = nil
+    }
+    override func viewDidMoveToWindow() {
+      stop()
+      guard window != nil else { return }
+      monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) {
+        [weak self] event in
+        guard let self, event.window === self.window else { return event }
+        let point = self.convert(event.locationInWindow, from: nil)
+        switch event.type {
+        case .leftMouseDown: self.origin = self.visibleRect.contains(point) ? point : nil
+        case .leftMouseUp: self.origin = nil
+        case .leftMouseDragged:
+          if let start = self.origin, hypot(start.x - point.x, start.y - point.y) > 4 {
+            self.origin = nil
+            self.begin(event, at: point)
+            return nil
+          }
+        default: break
+        }
+        return event
+      }
+    }
+    private func begin(_ event: NSEvent, at point: NSPoint) {
+      let images = Dictionary(clips.compactMap { clip in clip.image.map { (ClipboardDrag.payload(for: clip), $0) } },
+                              uniquingKeysWith: { a, _ in a })
+      let items = ClipboardDrag.batch(clips).map { value in
+        let payload = NSPasteboardItem()
+        if let text = value.text { payload.setString(text, forType: .string) }
+        if let file = value.file { payload.setString(file.absoluteString, forType: .fileURL) }
+        if let bytes = images[value.reference.payload], let tiff = NSImage(data: bytes)?.tiffRepresentation {
+          if let type = PictureMetadata(bytes)?.type,
+             let url = try? ClipboardDrag.temporaryImage(bytes, type: type) {
+            payload.setString(url.absoluteString, forType: .fileURL)
+          }
+          payload.setData(tiff, forType: .tiff)
+        }
+        payload.setString(value.reference.payload, forType: .init(ClipboardReference.type.identifier))
+        let drag = NSDraggingItem(pasteboardWriter: payload)
+        drag.setDraggingFrame(NSRect(origin: point, size: NSSize(width: 36, height: 36)),
+                              contents: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil))
+        return drag
+      }
+      guard !items.isEmpty else { return }
+      if let store, ClipboardSelection(clips).mixed {
+        chatDrop = ChatDrop(store: store, clips: clips, source: self)
+      }
+      beginDraggingSession(with: items, event: event, source: self)
+    }
+    func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {
+      chatDrop?.moved(to: session.draggingLocation)
+    }
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+      chatDrop?.hide()
+      chatDrop = nil
+    }
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
   }
 }
 
@@ -246,7 +429,7 @@ extension Store {
 
   func renameCollection(_ old: String, to rawName: String) -> Bool {
     let new = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard old != new, !new.isEmpty, new.utf16.count <= 200,
+    guard library.protection(old) == nil, old != new, !new.isEmpty, new.utf16.count <= 200,
       library.folders.contains(old), !library.folders.contains(new)
     else { return false }
     let selectedFolder = folder == old
@@ -260,7 +443,7 @@ extension Store {
   }
 
   func deleteCollection(_ name: String) -> Bool {
-    guard library.folders.contains(name) else { return false }
+    guard library.protection(name) == nil, library.folders.contains(name) else { return false }
     return update { $0.changeFolder(name, to: nil) }
   }
 
@@ -363,8 +546,7 @@ struct HistorySidebar: View {
         ForEach(store.library.orderedFolders, id: \.self) { name in
           HStack(spacing: 4) {
             Button {
-              store.folder = name
-              store.typeFilters.removeAll()
+              store.openCollection(name)
             } label: {
               HStack {
                 Label {
@@ -375,8 +557,12 @@ struct HistorySidebar: View {
                     .symbolVariant(store.folder == name ? .fill : .none)
                 }.lineLimit(1)
                 Spacer()
-                Text(String(store.historyCount(in: name)))
-                  .font(.caption).foregroundStyle(colors.secondaryText)
+                if store.library.protection(name) != nil {
+                  Image(systemName: store.unlockedFolder == name ? "lock.open" : "lock.fill")
+                } else {
+                  Text(String(store.historyCount(in: name)))
+                    .font(.caption).foregroundStyle(colors.secondaryText)
+                }
               }.foregroundStyle(colors.text).contentShape(Rectangle())
             }.buttonStyle(.plain).help(Text(verbatim: Library.display(name)))
             Menu {
@@ -441,13 +627,27 @@ struct HistorySidebar: View {
   }
 
   @ViewBuilder private func collectionActions(_ name: String) -> some View {
-    Button("collection_icon", systemImage: "square.grid.3x3") { iconTarget = name }
-    Button("rename", systemImage: "pencil") {
-      replacement = name
-      editing = name
-    }.help("rename")
-    Button("delete_collection", systemImage: "trash", role: .destructive) { removing = name }
-      .help("delete_collection")
+    if store.library.protection(name) != nil {
+      if store.unlockedFolder == name {
+        Button("collection_relock", systemImage: "lock.fill") { store.folder = nil }
+      } else {
+        Button("vault_unlock", systemImage: "lock.open") { store.openCollection(name) }
+      }
+      Button("collection_unprotect", systemImage: "lock.slash") {
+        store.lockRequest = LockRequest(name: name, action: .remove)
+      }
+    } else {
+      Button("collection_lock", systemImage: "lock") {
+        store.lockRequest = LockRequest(name: name, action: .create)
+      }
+      Button("collection_icon", systemImage: "square.grid.3x3") { iconTarget = name }
+      Button("rename", systemImage: "pencil") {
+        replacement = name
+        editing = name
+      }.help("rename")
+      Button("delete_collection", systemImage: "trash", role: .destructive) { removing = name }
+        .help("delete_collection")
+    }
   }
 
 }

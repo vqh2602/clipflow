@@ -27,7 +27,7 @@ struct AgentPlan: Identifiable {
     return items.allSatisfy { $0.agentEligible && current.contains($0) }
   }
   @MainActor func commit(_ store: Store) -> Bool {
-    guard valid(store.library) else { return false }
+    guard valid(store.publicLibrary) else { return false }
     let ids = Set(items.map(\.id))
     guard
       store.update({ data in
@@ -44,7 +44,7 @@ struct AgentPlan: Identifiable {
     if delete {
       if let selected = store.selected, ids.contains(selected) { store.selected = nil }
     } else {
-      for item in store.library.clips where ids.contains(item.id) {
+      for item in store.publicLibrary.clips where ids.contains(item.id) {
         store.sharing.broadcast(item, metadata: true)
       }
     }

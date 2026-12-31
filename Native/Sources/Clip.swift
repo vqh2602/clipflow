@@ -144,6 +144,7 @@ struct Clip: Codable, Identifiable, Equatable, Sendable {
 }
 struct Library: Codable {
   var sharedNames: [String: String]?
+  var collectionLocks: [String: CollectionLock]?
   var vaultOptions: VaultOptions?
   var vault: Data?
   var privateIDs: Set<String>?

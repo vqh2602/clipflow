@@ -1012,3 +1012,17 @@
 "update_automatic" = "시작 시 및 6시간마다 확인";
 "update_view" = "업데이트 보기";
 "picture_fullscreen" = "전체 화면 전환";
+
+"collection_lock" = "컬렉션 잠금";
+"collection_relock" = "다시 잠금";
+"collection_unprotect" = "잠금 제거";
+"collection_lock_hint" = "컬렉션이나 앱을 떠나면 잠깁니다. 이 Mac에만 적용되며 저장 및 동기화 데이터는 추가로 암호화되지 않습니다.";
+"multi_select" = "다중 선택";
+"mcp_toggle" = "MCP로 클립보드 검색 허용";
+"mcp_detail" = "ClipFlow 실행 중 Claude Code, Cursor, Codex 등 로컬 앱이 텍스트를 검색합니다. 잠긴 컬렉션과 보관함은 제외됩니다. 결과가 AI 서비스로 전송될 수 있습니다.";
+"mcp_failed" = "MCP를 시작할 수 없습니다.";
+"collection_backup_hint" = "보호된 항목은 백업 및 LAN 동기화 전송에서 제외됩니다. 이전 사본은 남습니다.";
+"paste_chat" = "채팅에 붙여넣기 (텍스트 다음 파일)";
+"paste_text_only" = "텍스트만 붙여넣기";
+"paste_attachments_only" = "이미지 및 파일만 붙여넣기";
+"paste_options" = "붙여넣기 옵션";

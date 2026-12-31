@@ -981,7 +981,7 @@ struct NotchChat: View {
               .transition(reduced ? .identity : .opacity.combined(with: .offset(y: 7)))
             if let page = chat.pages[turn.id] {
               ForEach(page.ids, id: \.self) { id in
-                if let item = store.library.clips.first(where: { $0.id == id && $0.agentEligible }) {
+                if let item = store.publicLibrary.clips.first(where: { $0.id == id && $0.agentEligible }) {
                   if page.extracted == true {
                     ForEach(AgentEvidence.links(item), id: \.self) { link in
                       result(Clip(content: link, kind: "url"))

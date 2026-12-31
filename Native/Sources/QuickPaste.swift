@@ -324,7 +324,8 @@ struct QuickSections: View {
           }
           ForEach(store.library.orderedFolders, id: \.self) { folder in
             pill(Library.display(folder), store.library.folderIcon(folder), filter.section == .folder(folder)) {
-              filter.select(.folder(folder))
+              if store.library.protection(folder) != nil { store.openCollection(folder) }
+              else { filter.select(.folder(folder)) }
             }
           }
           ForEach(
@@ -381,6 +382,8 @@ struct QuickCard: View {
   let item: Clip
   let shortcut: Int?
   let selected: Bool
+  let group: [Clip]
+  let choose: () -> Void
   let accent: Color
   let terms: [String]
   let finish: (Clip?) -> Void
@@ -396,7 +399,7 @@ struct QuickCard: View {
     let shape = RoundedRectangle(cornerRadius: 16)
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 4) {
-        Button { finish(item) } label: {
+        Button { choose() } label: {
           Label {
             Text(verbatim: item.typeLabel)
           } icon: {
@@ -409,7 +412,7 @@ struct QuickCard: View {
             .lineLimit(1)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-        }.buttonStyle(.plain).help("copy_and_paste")
+        }.buttonStyle(.plain).help("copy_and_paste").clipboardDrag(item, group: group, store: store)
         Button {
           store.modify(item) { $0.pinned.toggle() }
           if store.library.clips.first(where: { $0.id == item.id })?.pinned == !item.pinned {
@@ -435,7 +438,7 @@ struct QuickCard: View {
         .padding(.horizontal, 13).frame(height: 46)
         .background(header.background)
       Button {
-        finish(item)
+        choose()
       } label: {
         VStack(alignment: .leading, spacing: 8) {
           preview(colors: colors)
@@ -457,7 +460,7 @@ struct QuickCard: View {
         }.padding(.horizontal, 13).padding(.top, 11).padding(.bottom, 9)
           .contentShape(Rectangle())
       }.buttonStyle(.plain).help("copy_and_paste")
-        .clipboardDrag(item)
+        .clipboardDrag(item, group: group, store: store)
     }.foregroundStyle(colors.text)
       .modifier(ContentEntrance())
       .frame(width: 292)

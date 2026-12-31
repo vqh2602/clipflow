@@ -1012,3 +1012,17 @@
 "update_automatic" = "Beim Start und alle 6 Stunden prüfen";
 "update_view" = "Update ansehen";
 "picture_fullscreen" = "Vollbild umschalten";
+
+"collection_lock" = "Sammlung sperren";
+"collection_relock" = "Erneut sperren";
+"collection_unprotect" = "Sperre entfernen";
+"collection_lock_hint" = "Sperrt beim Verlassen der Sammlung oder App. Nur auf diesem Mac. Gespeicherte und synchronisierte Daten werden nicht zusätzlich verschlüsselt.";
+"multi_select" = "Mehrfachauswahl";
+"mcp_toggle" = "Suche per MCP erlauben";
+"mcp_detail" = "Lokale Apps wie Claude Code, Cursor und Codex können bei laufendem ClipFlow Texte durchsuchen. Geschützte Sammlungen und Tresor sind ausgenommen. Apps können Ergebnisse an KI-Dienste senden.";
+"mcp_failed" = "MCP konnte nicht gestartet werden.";
+"collection_backup_hint" = "Geschützte Einträge werden von Sicherungen und ausgehender LAN-Synchronisierung ausgeschlossen. Frühere Kopien bleiben erhalten.";
+"paste_chat" = "In Chat einfügen (Text, dann Dateien)";
+"paste_text_only" = "Nur Text einfügen";
+"paste_attachments_only" = "Nur Bilder und Dateien einfügen";
+"paste_options" = "Einfügeoptionen";

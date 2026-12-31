@@ -128,7 +128,7 @@ extension Sharing {
   func sync(_ link: LANLink) {
     guard let store, let peer = link.peerID, options.automatic, active else { return }
     var queue = pending[link.id] ?? queueForPeer(peer)
-    let recent = Array(store.library.clips.prefix(5000))
+    let recent = Array(store.publicLibrary.clips.prefix(5000))
     let valid = Set(recent.map(\.id))
     queue.checkpoint.clips = queue.checkpoint.clips.filter { valid.contains($0.key) }
     let oldIDs = defaults.stringArray(forKey: "delivered." + peer) ?? []
@@ -239,7 +239,7 @@ extension Sharing {
         queue.inFlightUpdate = .collection(
           id: id, name: deleted ? nil : name, sortOrder: deleted ? nil : order, icon: deleted ? nil : icon)
       case .clip(let id, let write, let metadata, let manual):
-        guard let clip = store.library.clips.first(where: { $0.id == id }),
+        guard let clip = store.publicLibrary.clips.first(where: { $0.id == id }),
           manual
             || (options.automatic
               && (!options.pinnedOnly || clip.pinned || (metadata && queue.delivered.contains(id))))
@@ -358,8 +358,9 @@ extension Sharing {
               var existing = library.clips.remove(at: i)
               localID = existing.id
               existing.pinned = authoritative ? incoming.pinned : existing.pinned || incoming.pinned
-              existing.folders =
-                authoritative ? incoming.folders : existing.folders.union(incoming.folders)
+              // Remote metadata cannot remove a local access restriction.
+              let protected = existing.folders.filter { library.protection($0) != nil }
+              existing.folders = authoritative ? incoming.folders.union(protected) : existing.folders.union(incoming.folders)
               if write {
                 existing.date = Date()
                 existing.count += 1

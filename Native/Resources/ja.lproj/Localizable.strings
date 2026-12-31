@@ -1012,3 +1012,17 @@
 "update_automatic" = "起動時と6時間ごとに確認";
 "update_view" = "アップデートを表示";
 "picture_fullscreen" = "フルスクリーンを切り替える";
+
+"collection_lock" = "コレクションをロック";
+"collection_relock" = "再ロック";
+"collection_unprotect" = "ロック設定を解除";
+"collection_lock_hint" = "コレクションやアプリを離れると自動でロックされます。このMacのみで有効で、保存・同期データは追加で暗号化されません。";
+"multi_select" = "複数選択";
+"mcp_toggle" = "MCPで履歴の検索を許可";
+"mcp_detail" = "ClipFlowの実行中、Claude Code、Cursor、Codexなどのローカルアプリがテキストを検索できます。ロック付きコレクションと保管庫は対象外です。結果はAIサービスに送信される場合があります。";
+"mcp_failed" = "MCPを起動できませんでした。";
+"collection_backup_hint" = "保護された項目はバックアップやLAN同期の送信対象外です。以前のコピーは残ります。";
+"paste_chat" = "チャットに貼り付け（テキスト、次にファイル）";
+"paste_text_only" = "テキストのみ貼り付け";
+"paste_attachments_only" = "画像とファイルのみ貼り付け";
+"paste_options" = "貼り付けオプション";

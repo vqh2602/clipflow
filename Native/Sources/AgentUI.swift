@@ -66,7 +66,7 @@ struct AgentResults: View {
   @State private var clear: Task<Void, Never>?
   var body: some View {
     let items = page.ids.compactMap { id in
-      store.library.clips.first { $0.id == id && $0.agentEligible }
+      store.publicLibrary.clips.first { $0.id == id && $0.agentEligible }
     }
     ScrollView {
       LazyVGrid(
@@ -103,7 +103,7 @@ struct AgentResults: View {
                 apply(item, pin: !item.pinned)
               }
               Menu {
-                ForEach(store.library.folders.sorted(), id: \.self) { folder in
+                ForEach(store.publicLibrary.folders.sorted(), id: \.self) { folder in
                   Button(Library.display(folder)) { apply(item, folder: folder) }.disabled(
                     item.folders.contains(folder))
                 }
@@ -112,7 +112,7 @@ struct AgentResults: View {
               }
               .menuIndicator(.hidden).menuStyle(.borderlessButton).fixedSize()
               .iconHint("add_to_collection")
-              .disabled(store.library.folders.isEmpty)
+              .disabled(store.publicLibrary.folders.isEmpty)
               action("trash", "delete") {
                 chat.pending = AgentPlan(items: [item], pin: nil, delete: true, folder: nil)
               }

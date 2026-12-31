@@ -1010,3 +1010,17 @@
 "update_automatic" = "Check at launch and every 6 hours";
 "update_view" = "View update";
 "picture_fullscreen" = "Toggle full screen";
+
+"collection_lock" = "Lock collection";
+"collection_relock" = "Lock again";
+"collection_unprotect" = "Remove collection lock";
+"collection_lock_hint" = "Locks when you leave the collection or switch apps. Applies only on this Mac. Stored and synced data get no additional encryption.";
+"multi_select" = "Select multiple";
+"mcp_toggle" = "Allow clipboard search via MCP";
+"mcp_detail" = "Claude Code, Cursor, Codex and other local apps can search text while ClipFlow runs. Protected collections and Vault are excluded. Clients may send results to an AI service.";
+"mcp_failed" = "Could not start MCP. Check for another running copy of ClipFlow.";
+"collection_backup_hint" = "Protected items are excluded from backups and outgoing LAN sync. Earlier copies remain available.";
+"paste_chat" = "Paste into chat (text then files)";
+"paste_text_only" = "Paste text only";
+"paste_attachments_only" = "Paste images and files only";
+"paste_options" = "Paste options";

@@ -1050,3 +1050,191 @@ extension HistoryUITests {
     XCTAssertNil(PictureMetadata.pngFromTIFF(bytes))
   }
 }
+
+final class CollectionAccessTests: XCTestCase {
+  @MainActor func testSeparatePasswordsPersistenceAndRelock() throws {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally(); try? FileManager.default.removeItem(at: directory) }
+    let storage = Storage(directory: directory)
+    let store = Store(storage: storage, board: board)
+    let first = try CollectionLock(password: "alpha1", touchID: false)
+    let second = try CollectionLock(password: "second2", touchID: true)
+    XCTAssertTrue(first.accepts("alpha1"))
+    XCTAssertFalse(second.accepts("alpha1"))
+    var a = Clip(content: "test alpha", kind: "text")
+    a.folders = ["A", "Public"]
+    a.pinned = true
+    var b = Clip(content: "test beta", kind: "text")
+    b.folders = ["B"]
+    let c = Clip(content: "test public", kind: "text")
+    XCTAssertTrue(store.update {
+      $0.folders = ["A", "B", "Public"]
+      $0.clips = [a, b, c]
+      $0.collectionLocks = [$0.folderID("A"): first, $0.folderID("B"): second]
+    })
+    XCTAssertEqual(try storage.load().protection("B"), second)
+    XCTAssertFalse(store.deleteCollection("A"))
+    XCTAssertEqual(store.visible, [c])
+    XCTAssertNil(store.historyItem(a.id))
+    XCTAssertTrue(store.filteredHistory(.init(section: .pinned)).isEmpty)
+    store.folder = "A"
+    store.unlockedFolder = "A"
+    XCTAssertEqual(store.visible, [a])
+    XCTAssertEqual(store.publicLibrary.clips, [c])
+    XCTAssertTrue(store.filteredHistory(.init(section: .folder("Public"))).isEmpty)
+    store.folder = "B"
+    XCTAssertNil(store.unlockedFolder)
+    XCTAssertTrue(store.visible.isEmpty)
+    XCTAssertNil(store.historyItem(a.id))
+  }
+
+  func testBatchReferencesAndText() {
+    let a = Clip(content: "one", kind: "text")
+    let b = Clip(content: "two", kind: "code")
+    let c = Clip(content: "Image", kind: "image")
+    let batch = ClipboardDrag.batch([b, a, c])
+    XCTAssertEqual(batch.count, 2)
+    XCTAssertEqual(batch.first?.text, "two\none")
+    XCTAssertEqual(ClipboardDrag.ids(from: batch.map(\.reference.payload)), [a.id,b.id,c.id])
+  }
+
+  @MainActor func testMCPSwitchRevokesAccess() async throws {
+    let name = "com.clipflow.tests." + UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    let board = NSPasteboard.withUniqueName()
+    defer {
+      defaults.removePersistentDomain(forName: name)
+      board.releaseGlobally()
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let store = Store(storage: Storage(directory: directory), board: board)
+    XCTAssertTrue(store.update { $0.clips = [Clip(content: "hello world", kind: "text")] })
+    let request = ClipboardMCP.encode(["query": "hello"])
+    XCTAssertFalse(store.mcp.enabled)
+    store.mcp.setEnabled(true, store: store, portName: name, defaults: defaults)
+    XCTAssertTrue(store.mcp.enabled)
+    let result = await Task.detached { ClipboardMCP.forward(request, to: name) }.value
+    XCTAssertTrue(String(decoding: try XCTUnwrap(result), as: UTF8.self).contains("hello world"))
+    store.mcp.setEnabled(false, store: store, portName: name, defaults: defaults)
+    let denied = await Task.detached { ClipboardMCP.forward(request, to: name) }.value
+    XCTAssertNil(denied)
+  }
+
+  func testMCPReadOnlySearch() throws {
+    let clips = [Clip(content: "test hello", kind: "text"), Clip(content: "test secret", kind: "jwt"),
+                 Clip(content: "/test/path", kind: "file"), Clip(content: "other", kind: "text")]
+    XCTAssertNil(ClipboardMCP.search(ClipboardMCP.encode(["query": "  "]), clips: clips))
+    XCTAssertNil(ClipboardMCP.search(ClipboardMCP.encode(["query": "test", "limit": 99]), clips: clips))
+    let call: Packet = ["id": 1, "jsonrpc": "2.0", "method": "tools/call",
+      "params": ["name": "search_clipboard", "arguments": ["query": "TEST"]]]
+    let reply = try XCTUnwrap(ClipboardMCP.respond(ClipboardMCP.encode(call)) {
+      ClipboardMCP.search($0, clips: clips)
+    })
+    let result = String(decoding: reply, as: UTF8.self)
+    XCTAssertTrue(result.contains("test hello"))
+    XCTAssertFalse(result.contains("secret"))
+    XCTAssertFalse(result.contains("path"))
+    XCTAssertFalse(result.contains("other"))
+    XCTAssertNil(ClipboardMCP.respond(ClipboardMCP.encode(["jsonrpc": "2.0", "method": "notifications/initialized"])))
+  }
+}
+
+final class MixedSelectionTests: XCTestCase {
+  @MainActor func testMixedClipboardForFileAndStringReaders() throws {
+    let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let board = NSPasteboard.withUniqueName()
+    defer {
+      board.releaseGlobally()
+      try? FileManager.default.removeItem(at: root)
+    }
+    let store = Store(storage: Storage(directory: root), board: board)
+    let file = root.appending(path: "tài liệu #1.pdf")
+    try Data([1]).write(to: file)
+    let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 3, pixelsHigh: 4,
+      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+      bytesPerRow: 0, bitsPerPixel: 0))
+    let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+    let clips = [Clip(content: file.path, kind: "file"), Clip(content: "first", kind: "code"),
+                 Clip(content: "hidden label", kind: "image", image: data),
+                 Clip(content: "https://example.org", kind: "url")]
+    let expected = "first\nhttps://example.org"
+    XCTAssertTrue(store.transferSelection(clips, paste: false))
+    XCTAssertEqual(board.string(forType: .string), expected)
+    XCTAssertEqual(board.pasteboardItems?.compactMap { $0.string(forType: .string) }, [expected])
+    let urls = try XCTUnwrap(board.readObjects(forClasses: [NSURL.self],
+      options: [.urlReadingFileURLsOnly: true]) as? [URL])
+    XCTAssertEqual(urls.count, 2)
+    XCTAssertEqual(urls.first?.path, file.path)
+    let imageURL = try XCTUnwrap(urls.last)
+    defer { if imageURL != file { try? FileManager.default.removeItem(at: imageURL) } }
+    XCTAssertEqual(try Data(contentsOf: imageURL), data)
+    let selection = ClipboardSelection(clips)
+    let chatFiles = try XCTUnwrap(store.attachmentPayloads(for: selection, mode: .chat))
+    XCTAssertEqual(chatFiles.count, 2)
+    XCTAssertTrue(chatFiles.allSatisfy { $0.types == [.fileURL] })
+    let chatImage = try XCTUnwrap(chatFiles.last?.string(forType: .fileURL).flatMap(URL.init(string:)))
+    defer { try? FileManager.default.removeItem(at: chatImage) }
+    XCTAssertEqual(try Data(contentsOf: chatImage), data)
+    XCTAssertTrue(store.transferSelection(clips, paste: true, chat: true))
+    XCTAssertEqual(board.string(forType: .string), expected)
+    XCTAssertNil(board.string(forType: .fileURL))
+    let drag = ClipboardDrag.batch(clips)
+    XCTAssertEqual(drag.compactMap(\.text), [expected])
+    XCTAssertEqual(drag.compactMap(\.file), [file])
+    XCTAssertEqual(ClipboardDrag.ids(from: drag.map(\.reference.payload)), Set(clips.map(\.id)))
+    XCTAssertTrue(store.transferSelection([clips[0]], paste: false, attachmentsOnly: true))
+    XCTAssertNil(board.string(forType: .string))
+  }
+
+  func testAutomaticRoutingAndOverrides() {
+    let selection = ClipboardSelection([Clip(content: "text", kind: "text"), Clip(content: "/a", kind: "file")])
+    XCTAssertEqual(selection.mode(paste: false, bundle: "com.openai.codex", chat: false), .combined)
+    for bundle in ["com.openai.codex", "com.openai.chat", "org.telegram.desktop", "com.zing.zalo"] {
+      XCTAssertEqual(selection.mode(paste: true, bundle: bundle, chat: false), .chat)
+    }
+    XCTAssertEqual(selection.mode(paste: true, bundle: nil, name: "Zalo", chat: false), .chat)
+    XCTAssertEqual(selection.mode(paste: true, bundle: "com.apple.finder", chat: false), .files)
+    XCTAssertEqual(selection.mode(paste: true, bundle: "com.apple.TextEdit", chat: false), .text)
+    XCTAssertEqual(selection.mode(paste: true, bundle: "com.apple.Safari", chat: true), .chat)
+  }
+}
+
+final class ChatDropTests: XCTestCase {
+  @MainActor func testChatEditorsAndProtectedControls() throws {
+    XCTAssertTrue(ChatEditor.isEditor(role: "AXTextArea", subrole: nil, editable: false))
+    XCTAssertTrue(ChatEditor.isEditor(role: "AXGroup", subrole: nil, editable: true))
+    XCTAssertFalse(ChatEditor.isEditor(role: "AXTextField", subrole: "AXSecureTextField", editable: true))
+    XCTAssertFalse(ChatEditor.isEditor(role: "AXTextField", subrole: "AXSearchField", editable: true))
+    XCTAssertFalse(ChatEditor.isEditor(role: "AXButton", subrole: nil, editable: false))
+    for host in ["chatgpt.com", "chat.zalo.me", "web.telegram.org"] {
+      XCTAssertTrue(ChatEditor.chatWebsite(try XCTUnwrap(URL(string: "https://" + host + "/c/1"))))
+    }
+    XCTAssertFalse(ChatEditor.chatWebsite(try XCTUnwrap(URL(string: "https://chatgpt.com.example.org/"))))
+    XCTAssertFalse(ChatEditor.chatWebsite(try XCTUnwrap(URL(string: "http://chatgpt.com/"))))
+  }
+
+  @MainActor func testDropZoneClosesWithoutPastingOnCancel() throws {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let store = Store(board: board)
+    let source = NSView()
+    let group = [Clip(content: "hello", kind: "text"), Clip(content: "/tmp/one", kind: "file")]
+    let zone = ChatDrop(store: store, clips: group, source: source)
+    let rect = ChatEditor.screenRect(CGRect(x: -900, y: 500, width: 300, height: 50), desktopTop: 900)
+    XCTAssertEqual(rect, CGRect(x: -900, y: 350, width: 300, height: 50))
+    let revision = board.changeCount
+    zone.show(ChatEditor(app: .current, element: AXUIElementCreateApplication(getpid()), frame: rect))
+    XCTAssertTrue(zone.accepts(source))
+    XCTAssertFalse(zone.accepts(NSView()))
+    XCTAssertFalse(zone.accepts(nil))
+    XCTAssertEqual(zone.window?.frame, rect)
+    XCTAssertFalse(zone.window?.isKeyWindow == true)
+    zone.hide()
+    XCTAssertFalse(zone.accepts(source))
+    XCTAssertNil(zone.window)
+    XCTAssertEqual(board.changeCount, revision)
+  }
+}

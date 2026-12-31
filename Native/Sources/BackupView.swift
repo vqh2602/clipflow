@@ -217,6 +217,9 @@ struct BackupView: View {
     Section("Encrypted backup") {
       SecureField("Backup password", text: $password)
       Toggle("Include ordinary history and images on export", isOn: $includeHistory)
+      if includeHistory && store.library.collectionLocks?.isEmpty == false {
+        Text("collection_backup_hint").font(.caption)
+      }
       Text("Backups exclude Vault contents, Keychain credentials, device pairings and model files.")
         .font(.caption)
       HStack {
@@ -241,7 +244,7 @@ struct BackupView: View {
     panel.nameFieldStringValue = "ClipFlow.clipflow"
     guard panel.runModal() == .OK, let file = panel.url else { return }
     let archive = ClipArchive(
-      settings: BackupSettings.capture(store), library: includeHistory ? store.library : nil)
+      settings: BackupSettings.capture(store), library: includeHistory ? store.publicLibrary : nil)
     let secret = password
     password = ""
     busy = true

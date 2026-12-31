@@ -164,9 +164,9 @@ import SwiftUI
     }
     let monitoring = add("clipboard_monitoring", #selector(toggleMonitoring))
     monitoring.state = store?.monitoring == true ? .on : .off
-    if let store, !store.library.clips.isEmpty {
+    if let store, !store.publicLibrary.clips.isEmpty {
       let history = NSMenu(title: AppLanguage.text("Clipboard"))
-      for clip in store.library.clips.prefix(8) {
+      for clip in store.publicLibrary.clips.prefix(8) {
         let item = NSMenuItem(
           title: String(clip.cardText.prefix(48)), action: #selector(copyRecent(_:)),
           keyEquivalent: "")
@@ -204,7 +204,7 @@ import SwiftUI
 
   @objc private func copyRecent(_ sender: NSMenuItem) {
     guard let id = sender.representedObject as? String, let store,
-      let item = store.library.clips.first(where: { $0.id == id })
+      let item = store.publicLibrary.clips.first(where: { $0.id == id })
     else { return }
     store.copy(item)
   }

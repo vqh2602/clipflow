@@ -1010,3 +1010,17 @@
 "update_automatic" = "启动时及每 6 小时检查一次";
 "update_view" = "查看更新";
 "picture_fullscreen" = "切换全屏";
+
+"collection_lock" = "锁定收藏夹";
+"collection_relock" = "重新锁定";
+"collection_unprotect" = "移除锁定";
+"collection_lock_hint" = "离开收藏夹或切换应用时自动锁定。仅在此 Mac 生效，不会额外加密存储和同步的数据。";
+"multi_select" = "多选";
+"mcp_toggle" = "允许通过 MCP 搜索剪贴板";
+"mcp_detail" = "ClipFlow 运行时，Claude Code、Cursor、Codex 等本地应用可搜索文本。受保护的收藏夹和保险库除外。客户端可能会将结果发送给 AI 服务。";
+"mcp_failed" = "无法启动 MCP。";
+"collection_backup_hint" = "受保护的项目不会备份或通过局域网同步发送。之前的副本仍会保留。";
+"paste_chat" = "粘贴到聊天（先文本后文件）";
+"paste_text_only" = "仅粘贴文本";
+"paste_attachments_only" = "仅粘贴图片和文件";
+"paste_options" = "粘贴选项";

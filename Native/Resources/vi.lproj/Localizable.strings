@@ -1010,3 +1010,17 @@
 "update_automatic" = "Tự kiểm tra khi mở ứng dụng và mỗi 6 giờ";
 "update_view" = "Xem bản cập nhật";
 "picture_fullscreen" = "Bật/tắt toàn màn hình";
+
+"collection_lock" = "Khóa bảng";
+"collection_relock" = "Khóa lại";
+"collection_unprotect" = "Gỡ khóa bảng";
+"collection_lock_hint" = "Bảng tự khóa khi bạn rời bảng hoặc chuyển ứng dụng. Khóa chỉ áp dụng trên máy Mac này. Dữ liệu lưu và bản sao đồng bộ không được mã hóa thêm.";
+"multi_select" = "Chọn nhiều";
+"mcp_toggle" = "Cho phép tìm trong lịch sử clipboard qua MCP";
+"mcp_detail" = "Claude Code, Cursor, Codex và các ứng dụng cục bộ có thể tìm văn bản khi ClipFlow đang chạy. Bỏ qua bảng có khóa và Kho bảo mật. Kết quả có thể được ứng dụng nhận gửi đến dịch vụ AI.";
+"mcp_failed" = "Không thể bật MCP. Kiểm tra xem ClipFlow có đang chạy ở cửa sổ khác không.";
+"collection_backup_hint" = "Các mục được khóa sẽ không được sao lưu hoặc gửi qua đồng bộ LAN. Các bản sao trước đó vẫn còn.";
+"paste_chat" = "Dán vào chat (chữ rồi tệp)";
+"paste_text_only" = "Chỉ dán văn bản";
+"paste_attachments_only" = "Chỉ dán ảnh và tệp";
+"paste_options" = "Tùy chọn dán";
