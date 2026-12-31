@@ -1009,3 +1009,6 @@
 "scene_opacity" = "不透明度";
 "scene_brightness" = "明るさ";
 "scene_blur" = "ぼかし";
+"update_automatic" = "起動時と6時間ごとに確認";
+"update_view" = "アップデートを表示";
+"picture_fullscreen" = "フルスクリーンを切り替える";

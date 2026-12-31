@@ -10,6 +10,7 @@ on:
       - '!v3.0.3'
       - '!v3.0.4'
       - '!v3.0.5'
+      - '!v3.0.7'
   workflow_dispatch:
     inputs:
       tag_name:

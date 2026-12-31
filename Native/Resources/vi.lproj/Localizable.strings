@@ -1007,3 +1007,6 @@
 "scene_opacity" = "Độ hiện nền";
 "scene_brightness" = "Độ sáng";
 "scene_blur" = "Độ mờ";
+"update_automatic" = "Tự kiểm tra khi mở ứng dụng và mỗi 6 giờ";
+"update_view" = "Xem bản cập nhật";
+"picture_fullscreen" = "Bật/tắt toàn màn hình";

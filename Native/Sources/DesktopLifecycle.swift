@@ -1,11 +1,78 @@
+import UserNotifications
 import ServiceManagement
 import SwiftUI
 
-@MainActor final class DesktopLifecycle: NSObject, NSApplicationDelegate, NSMenuDelegate {
+@MainActor final class DesktopLifecycle: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotificationCenterDelegate {
   private var status: NSStatusItem?
   private weak var store: Store?
   private weak var updates: UpdateController?
   private var openSettings: (() -> Void)?
+
+  private static let notificationID = "com.clipflow.native.update"
+  private var pendingUpdate = false
+  private var notificationTask: Task<Void, Never>?
+
+  func applicationWillFinishLaunching(_ notification: Notification) {
+    if NSClassFromString("XCTestCase") == nil {
+      UNUserNotificationCenter.current().delegate = self
+    }
+  }
+
+  private func notifyUpdate(_ tag: String) {
+    guard !(NSApp.isActive && store?.keys.mainWindow?.occlusionState.contains(.visible) == true),
+          UserDefaults.standard.string(forKey: "notifiedUpdateVersion") != tag else { return }
+    notificationTask?.cancel()
+    notificationTask = Task { [weak self] in
+      let center = UNUserNotificationCenter.current()
+      let status = await center.notificationSettings().authorizationStatus
+      if status == .notDetermined {
+        guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
+      } else if status == .denied { return }
+      guard !Task.isCancelled, self?.updates?.notice == tag else { return }
+      let content = UNMutableNotificationContent()
+      content.title = "ClipFlow · " + UpdateController.title(tag)
+      content.body = AppLanguage.text("update_view")
+      content.userInfo = ["version": tag]
+      let request = UNNotificationRequest(identifier: Self.notificationID, content: content, trigger: nil)
+      do {
+        try await center.add(request)
+        if !Task.isCancelled {
+          UserDefaults.standard.set(tag, forKey: "notifiedUpdateVersion")
+        }
+      } catch {
+        // The in-app banner and menu remain available without system notifications.
+      }
+    }
+  }
+
+  private func clearUpdateNotification() {
+    notificationTask?.cancel()
+    notificationTask = nil
+    let center = UNUserNotificationCenter.current()
+    center.removePendingNotificationRequests(withIdentifiers: [Self.notificationID])
+    center.removeDeliveredNotifications(withIdentifiers: [Self.notificationID])
+  }
+
+  nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                          didReceive response: UNNotificationResponse) async {
+    let request = response.notification.request
+    guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+          let version = request.content.userInfo["version"] as? String else { return }
+    let identifier = request.identifier
+    await MainActor.run {
+      guard identifier == Self.notificationID, Release.newer(version, than: Release.current) else { return }
+      UserDefaults.standard.set(version, forKey: "dismissedUpdateVersion")
+      openUpdate()
+    }
+  }
+
+  private func openUpdate() {
+    guard let updates, let store else { pendingUpdate = true; return }
+    pendingUpdate = false
+    if let window = store.keys.mainWindow, window.isMiniaturized { window.deminiaturize(nil) }
+    store.showMain()
+    updates.openUpdate()
+  }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     DispatchQueue.global(qos: .utility).async { ClipboardDrag.removeExpiredImages() }
@@ -21,6 +88,9 @@ import SwiftUI
     self.store = store
     self.updates = updates
     self.openSettings = openSettings
+    updates.notify = { [weak self] tag in self?.notifyUpdate(tag) }
+    updates.clearNotification = { [weak self] in self?.clearUpdateNotification() }
+    if pendingUpdate { openUpdate() }
   }
 
   func update(dock: Bool, tray: Bool) {
@@ -88,7 +158,10 @@ import SwiftUI
     let notch = add("Touch Notch", #selector(toggleNotch))
     notch.state = Notch.isEnabled() ? .on : .off
     menu.addItem(.separator())
-    _ = add("check_updates", #selector(checkForUpdates))
+    let updateItem = add("check_updates", #selector(checkForUpdates))
+    if let tag = updates?.latest?.tag_name {
+      updateItem.title = UpdateController.title(tag)
+    }
     let monitoring = add("clipboard_monitoring", #selector(toggleMonitoring))
     monitoring.state = store?.monitoring == true ? .on : .off
     if let store, !store.library.clips.isEmpty {
@@ -127,12 +200,7 @@ import SwiftUI
     store?.keys.setNotch(enabled)
   }
 
-  @objc private func checkForUpdates() {
-    guard let updates else { return }
-    showMain()
-    updates.show = true
-    Task { await updates.check() }
-  }
+  @objc private func checkForUpdates() { openUpdate() }
 
   @objc private func copyRecent(_ sender: NSMenuItem) {
     guard let id = sender.representedObject as? String, let store,

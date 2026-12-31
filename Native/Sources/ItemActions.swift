@@ -34,6 +34,10 @@ extension Clip {
 extension Store {
   func request(_ mode: ItemRequest.Mode, for item: Clip) {
     guard library.clips.contains(where: { $0.id == item.id }) else { return }
+    if mode == .preview, item.image != nil {
+      PictureWindow.show(item: item, store: self)
+      return
+    }
     showMain()
     itemRequest = ItemRequest(itemID: item.id, mode: mode)
   }
@@ -218,7 +222,10 @@ struct Actions: View {
       }.help("add_to_collection")
     }
     Divider()
-    Button("preview", systemImage: "eye") { store.request(.preview, for: item) }.help("preview")
+    Button("preview", systemImage: "eye") {
+      if item.image != nil { finish?(nil) }
+      store.request(.preview, for: item)
+    }.help("preview")
     ClipShareButton(item: item)
     SendToPeer(sharing: store.sharing, item: item)
     Button("delete", systemImage: "trash", role: .destructive) {
@@ -445,7 +452,6 @@ struct ItemPreview: View {
   @ObservedObject var store: Store
   let item: Clip
   @Environment(\.dismiss) var dismiss
-  @State private var zoom = 1.0
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack {
@@ -455,19 +461,7 @@ struct ItemPreview: View {
         Button("copy") { store.copy(item) }.disabled(item.kind == "image" && item.image == nil)
         Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
       }
-      if let data = item.image, let image = NSImage(data: data) {
-        ZoomablePicture(image: image, zoom: $zoom)
-        if !item.content.isEmpty, item.content != "Image" {
-          Text(verbatim: item.content).lineLimit(3).textSelection(.enabled)
-        }
-        HStack {
-          if let metadata = PictureMetadata(data) {
-            Text(verbatim: metadata.display).font(.caption).foregroundStyle(.secondary)
-          }
-          Spacer()
-          PictureZoomControls(zoom: $zoom)
-        }
-      } else if item.kind == "image" {
+      if item.kind == "image" {
         ContentUnavailableView("image_not_found", systemImage: "photo.badge.exclamationmark")
       } else {
         if let url = item.linkURL { WebCard(store: store, item: item, url: url, expanded: true, requested: true) }

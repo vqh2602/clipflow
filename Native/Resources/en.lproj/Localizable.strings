@@ -1007,3 +1007,6 @@
 "scene_opacity" = "Opacity";
 "scene_brightness" = "Brightness";
 "scene_blur" = "Blur";
+"update_automatic" = "Check at launch and every 6 hours";
+"update_view" = "View update";
+"picture_fullscreen" = "Toggle full screen";

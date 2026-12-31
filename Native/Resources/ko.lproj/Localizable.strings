@@ -1009,3 +1009,6 @@
 "scene_opacity" = "불투명도";
 "scene_brightness" = "밝기";
 "scene_blur" = "흐림";
+"update_automatic" = "시작 시 및 6시간마다 확인";
+"update_view" = "업데이트 보기";
+"picture_fullscreen" = "전체 화면 전환";

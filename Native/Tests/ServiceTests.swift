@@ -145,3 +145,92 @@ extension ServiceTests {
     XCTAssertFalse(Release.newer("v9.0.0-rc1", than: "2.0.0"))
   }
 }
+
+extension ServiceTests {
+  @MainActor func testUpdateNotificationOpensOnlyOnClick() async throws {
+    let suite = UUID().uuidString
+    let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { prefs.removePersistentDomain(forName: suite) }
+    var tag = "v901.0.1"
+    var calls = 0
+    let updates = UpdateController(preferences: prefs) {
+      calls += 1
+      return Release(tag_name: tag, body: "Notes", assets: [], html_url: nil, prerelease: false, draft: false)
+    }
+    var notifications = [String]()
+    updates.notify = { notifications.append($0) }
+    await updates.check(automatic: true)
+    XCTAssertFalse(updates.show)
+    XCTAssertEqual(updates.notice, tag)
+    await updates.check(automatic: true)
+    XCTAssertEqual(notifications, [tag])
+    updates.openUpdate()
+    XCTAssertTrue(updates.show)
+    XCTAssertNil(updates.notice)
+    XCTAssertNil(updates.progress)
+    XCTAssertEqual(updates.latest?.body, "Notes")
+    XCTAssertEqual(calls, 2)
+    updates.show = false
+    await updates.check(automatic: true)
+    XCTAssertNil(updates.notice)
+    tag = "v901.0.2"
+    await updates.check(automatic: true)
+    XCTAssertEqual(updates.notice, tag)
+    XCTAssertEqual(notifications.count, 2)
+    updates.setAutomatic(false)
+    XCTAssertNil(updates.notice)
+    await updates.check()
+    XCTAssertNil(updates.notice)
+    XCTAssertEqual(updates.latest?.tag_name, tag)
+    tag = Release.current
+    await updates.check(automatic: true)
+    XCTAssertNil(updates.latest)
+    XCTAssertNil(updates.notice)
+    XCTAssertEqual(notifications.count, 2)
+  }
+
+  @MainActor func testUpdateNoticeDismissalPersistsAndColdOpenFetches() async throws {
+    let suite = UUID().uuidString
+    let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { prefs.removePersistentDomain(forName: suite) }
+    let release = Release(tag_name: "v901.2.3", body: nil, assets: [], html_url: nil, prerelease: false, draft: false)
+    let first = UpdateController(preferences: prefs) { release }
+    await first.check(automatic: true)
+    first.dismissNotice()
+    XCTAssertFalse(first.show)
+    let next = UpdateController(preferences: prefs) { release }
+    await next.check(automatic: true)
+    XCTAssertNil(next.notice)
+    let cold = UpdateController(preferences: prefs) { release }
+    cold.openUpdate()
+    XCTAssertTrue(cold.show)
+    for _ in 0..<50 where cold.latest == nil { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertEqual(cold.latest?.tag_name, release.tag_name)
+    XCTAssertNil(cold.notice)
+    XCTAssertNil(cold.progress)
+  }
+}
+
+extension ServiceTests {
+  @MainActor func testAutomaticCheckStartsOnceAndStopsCleanly() async throws {
+    let suite = UUID().uuidString
+    let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { prefs.removePersistentDomain(forName: suite) }
+    var calls = 0
+    let updates = UpdateController(preferences: prefs) {
+      calls += 1
+      try await Task.sleep(for: .seconds(30))
+      return nil
+    }
+    updates.setAutomatic(true)
+    updates.setAutomatic(true)
+    defer { updates.setAutomatic(false) }
+    for _ in 0..<80 where !updates.working { try await Task.sleep(for: .milliseconds(60)) }
+    XCTAssertEqual(calls, 1)
+    updates.setAutomatic(false)
+    for _ in 0..<50 where updates.working { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertFalse(updates.working)
+    XCTAssertTrue(updates.message.isEmpty)
+    XCTAssertNil(updates.notice)
+  }
+}

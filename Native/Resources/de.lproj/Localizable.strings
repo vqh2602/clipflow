@@ -1009,3 +1009,6 @@
 "scene_opacity" = "Deckkraft";
 "scene_brightness" = "Helligkeit";
 "scene_blur" = "Unschärfe";
+"update_automatic" = "Beim Start und alle 6 Stunden prüfen";
+"update_view" = "Update ansehen";
+"picture_fullscreen" = "Vollbild umschalten";

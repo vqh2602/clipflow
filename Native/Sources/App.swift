@@ -5,7 +5,6 @@ import SwiftUI
   @StateObject private var store = Store()
   @StateObject private var updates = UpdateController()
   @AppStorage("automaticUpdates") var auto = true
-  @State var checked = false
   @AppStorage("hasCompletedOnboarding") var onboarded = false
   @AppStorage("showInDock") var dock = true
   @AppStorage("runInTray") var tray = true
@@ -33,11 +32,11 @@ import SwiftUI
         .onChange(of: tray) { _, enabled in
           desktop.update(dock: dock, tray: enabled)
         }
-        .task {
-          guard onboarded, !checked, auto, NSClassFromString("XCTestCase") == nil else { return }
-          checked = true
-          try? await Task.sleep(for: .seconds(3))
-          if !Task.isCancelled { await updates.check(automatic: true) }
+        .onChange(of: onboarded && auto, initial: true) { _, enabled in
+          if NSClassFromString("XCTestCase") == nil { updates.setAutomatic(enabled) }
+        }
+        .overlay(alignment: .topTrailing) {
+          if !store.showVault { UpdateBanner(updates: updates) }
         }
         .sheet(isPresented: $updates.show) {
           VStack {
@@ -353,7 +352,6 @@ struct Detail: View {
   @AppStorage("aiEnabled") var aiEnabled = true
   @State var assistant = false
   @State var translating = false
-  @State private var previewImage = false
   @StateObject private var note: NoteDraft
   @Environment(\.colorScheme) private var colorScheme
 
@@ -452,14 +450,13 @@ struct Detail: View {
     VStack(alignment: .leading, spacing: 14) {
       if let data = item.image, let image = NSImage(data: data) {
         Button {
-          previewImage = true
+          PictureWindow.show(item: item, store: store)
         } label: {
           Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: 340)
         }.buttonStyle(.plain).help("preview")
-          .sheet(isPresented: $previewImage) { ItemPreview(store: store, item: item) }
         PreviewAddress(item: item).textSelection(.enabled)
         HStack {
-          Button("preview", systemImage: "magnifyingglass") { previewImage = true }
+          Button("preview", systemImage: "magnifyingglass") { PictureWindow.show(item: item, store: store) }
             .labelStyle(.iconOnly).help("preview")
           ClipShareButton(item: item).labelStyle(.iconOnly)
           if store.recognizing.contains(item.id) {

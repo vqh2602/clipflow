@@ -189,21 +189,85 @@ enum Installer {
   private var task: URLSessionDownloadTask?
   private var ticket: UUID?
 
+  @Published private(set) var notice: String?
+  private var schedule: Task<Void, Never>?
+  private let preferences: UserDefaults
+  private let fetch: () async throws -> Release?
+  var notify: ((String) -> Void)?
+  var clearNotification: (() -> Void)?
+
+  init(preferences: UserDefaults = .standard, fetch: @escaping () async throws -> Release? = Release.check) {
+    self.preferences = preferences
+    self.fetch = fetch
+  }
+
+  static func title(_ tag: String) -> String {
+    AppLanguage.text("update_available_version").replacingOccurrences(of: "@v", with: tag)
+  }
+
+  // Owned by the app controller so hiding the main window doesn't stop tray checks.
+  func setAutomatic(_ enabled: Bool) {
+    if !enabled {
+      schedule?.cancel()
+      schedule = nil
+      notice = nil
+      clearNotification?()
+      return
+    }
+    guard schedule == nil else { return }
+    schedule = Task { [weak self] in
+      do {
+        try await Task.sleep(for: .seconds(3))
+        while !Task.isCancelled, self != nil {
+          await self?.check(automatic: true)
+          try await Task.sleep(for: .seconds(6 * 60 * 60))
+        }
+      } catch { return }
+    }
+  }
+
+  func dismissNotice() {
+    if let tag = notice {
+      preferences.set(tag, forKey: "dismissedUpdateVersion")
+    }
+    notice = nil
+    clearNotification?()
+  }
+
+  func openUpdate() {
+    dismissNotice()
+    show = true
+    if latest == nil { Task { await check() } }
+  }
+
   func check(automatic: Bool = false) async {
     guard !working, staged == nil, !needsRestart else { return }
     working = true
-    defer { working = false }
+    let previousMessage = message
+    defer {
+      working = false
+      if Task.isCancelled { message = previousMessage }
+    }
     message = AppLanguage.text("checking_updates")
     do {
-      let release = try await Release.check()
+      let release = try await fetch()
       guard !Task.isCancelled else { return }
       if let release, Release.newer(release.tag_name, than: Release.current) {
         latest = release
-        message = AppLanguage.text("update_available_version")
-          .replacingOccurrences(of: "@v", with: release.tag_name)
-        if automatic { show = true }
+        let tag = release.tag_name
+        message = Self.title(tag)
+        if automatic && !show && preferences.string(forKey: "dismissedUpdateVersion") != tag {
+          if notice != tag {
+            notice = tag
+            notify?(tag)
+          }
+        } else {
+          dismissNotice()
+        }
       } else {
         latest = nil
+        notice = nil
+        clearNotification?()
         message = AppLanguage.text(
           release == nil ? "native_update_unavailable" : "native_up_to_date")
       }
@@ -216,6 +280,7 @@ enum Installer {
     guard !working, staged == nil, !needsRestart, let asset = latest?.downloadableAsset else {
       return
     }
+    dismissNotice()
     let attempt = UUID()
     ticket = attempt
     working = true
@@ -284,6 +349,33 @@ enum Installer {
   }
 }
 
+struct UpdateBanner: View {
+  @ObservedObject var updates: UpdateController
+
+  var body: some View {
+    if let tag = updates.notice {
+      HStack(spacing: 12) {
+        Button(action: updates.openUpdate) {
+          HStack(spacing: 10) {
+            Image(systemName: "arrow.down.circle.fill").font(.title).foregroundStyle(.tint)
+            VStack(alignment: .leading, spacing: 3) {
+              Text(verbatim: UpdateController.title(tag)).font(.headline)
+              Text("update_view").font(.callout).foregroundStyle(.secondary)
+            }
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+          }.contentShape(Rectangle())
+        }.buttonStyle(.plain)
+        Button(action: updates.dismissNotice) {
+          Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(.secondary)
+        }.buttonStyle(.plain).accessibilityLabel(Text("close")).help("close")
+      }.padding(14)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.primary.opacity(0.12)))
+        .shadow(color: .black.opacity(0.15), radius: 12, y: 4).padding(16)
+    }
+  }
+}
+
 struct UpdateView: View {
   @ObservedObject var updates: UpdateController
   @AppStorage("automaticUpdates") var auto = true
@@ -304,7 +396,7 @@ struct UpdateView: View {
         Button("open_source_licenses") { licenses = true }
       }
       Section("check_updates") {
-        Toggle("Check for updates on launch", isOn: $auto)
+        Toggle("update_automatic", isOn: $auto)
         Button("check_updates") { Task { await updates.check() } }
           .disabled(updates.working || updates.staged != nil || updates.needsRestart)
         if !updates.message.isEmpty { Text(verbatim: updates.message) }

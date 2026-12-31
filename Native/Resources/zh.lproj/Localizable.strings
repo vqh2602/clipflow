@@ -1007,3 +1007,6 @@
 "scene_opacity" = "不透明度";
 "scene_brightness" = "亮度";
 "scene_blur" = "模糊";
+"update_automatic" = "启动时及每 6 小时检查一次";
+"update_view" = "查看更新";
+"picture_fullscreen" = "切换全屏";
