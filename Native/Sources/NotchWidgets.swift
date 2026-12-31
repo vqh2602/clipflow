@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum WidgetTab: String, CaseIterable, Codable {
-  case clipboard, music, timer, calendar, notes, ai
+  case clipboard, music, timer, calendar, notes, ai, share, translate
   var icon: String {
     switch self {
     case .clipboard: return "clipboard"
@@ -10,17 +10,25 @@ enum WidgetTab: String, CaseIterable, Codable {
     case .calendar: return "calendar"
     case .notes: return "note.text"
     case .ai: return "sparkles"
+    case .translate: return "character.bubble"
+    case .share: return "icloud.and.arrow.up"
     }
   }
 }
 struct NotchConfig: Codable {
   var tabs = Set(WidgetTab.allCases)
-  var widgetVersion: Int? = 2
+  var widgetVersion: Int? = 4
 
   mutating func migrateWidgets() {
     if widgetVersion == nil {
       tabs.insert(.ai)
-      widgetVersion = 2
+    }
+    if (widgetVersion ?? 0) < 3 {
+      tabs.insert(.share)
+    }
+    if (widgetVersion ?? 0) < 4 {
+      tabs.insert(.translate)
+      widgetVersion = 4
     }
   }
 
@@ -74,10 +82,11 @@ struct Countdown {
       deadline = nil
     }
   }
-  mutating func tick(now: Date = Date()) {
-    guard let deadline else { return }
+  @discardableResult mutating func tick(now: Date = Date()) -> Bool {
+    guard let deadline else { return false }
     remaining = max(0, Int(ceil(deadline.timeIntervalSince(now))))
     if remaining == 0 { self.deadline = nil }
+    return remaining == 0
   }
   var clock: String { String(format: "%02d:%02d", remaining / 60, remaining % 60) }
 }
@@ -93,6 +102,10 @@ struct NotchWidgets: View {
   }
   private var physicalNotchWidth: CGFloat { model.physicalNotchWidth(on: screen) }
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @AppStorage("notchGlass") private var glass = false
+  @AppStorage("notchTransparency") private var transparency = 72.0
+  @Environment(\.accessibilityReduceTransparency) private var opaque
+  @Environment(\.colorSchemeContrast) private var contrast
   @AppStorage("notchBackground") private var background = "#000000"
   @AppStorage("themeMode") private var theme = "system"
   @AppStorage("accentColor") private var accentKey = "indigo"
@@ -112,14 +125,38 @@ struct NotchWidgets: View {
       ZStack(alignment: .top) {
         if expanded {
           expandedContent.frame(width: full.width, height: full.height)
+            .disabled(model.timerFinished).accessibilityHidden(model.timerFinished)
             .transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: -10)))
         } else {
           collapsedContent.frame(width: compact.width, height: compact.height)
+            .onDrop(of: model.config.tabs.contains(.share) ? ["public.file-url"] : [],
+                    isTargeted: Binding(get: { false }, set: { inside in
+                      if inside && model.config.tabs.contains(.share) {
+                        model.tab = .share
+                        model.expand(true, on: display)
+                      }
+                    })) { _ in false }
             .transition(.opacity)
         }
       }
       .frame(width: full.width, height: full.height, alignment: .top)
-      .background(Swatch.parse(background)?.color ?? .black)
+      .background {
+        let base = Swatch.parse(background)?.color ?? .black
+        let amount = NotchGlassTint.strength(expanded: expanded, enabled: glass,
+          transparency: transparency, reduceTransparency: opaque, contrast: contrast)
+        if amount > 0 {
+          ZStack {
+            if #available(macOS 26.0, *) {
+              Color.clear.glassEffect(.regular.tint(base.opacity(0.18)), in: reveal)
+            } else {
+              reveal.fill(.ultraThinMaterial)
+            }
+            reveal.fill(Palette.color(accentKey).opacity(0.10 * amount))
+            reveal.stroke(GlassStyle().edge, lineWidth: 2)
+            NotchGlassTint(base: base, amount: amount)
+          }.allowsHitTesting(false).transition(.identity)
+        } else { base.transition(.identity) }
+      }
       .overlay {
         if !reduceMotion {
           reveal.stroke(
@@ -129,6 +166,16 @@ struct NotchWidgets: View {
             .allowsHitTesting(false)
         }
       }
+      .overlay {
+        if expanded && model.timerFinished {
+          NotchAlarm(mode: model.countdown.mode, total: model.countdown.total,
+                     accent: Palette.color(accentKey), dismiss: { model.dismissAlarm() },
+                     restart: { model.dismissAlarm(restart: true) })
+            .padding(.top, model.inset(on: screen))
+            .transition(reduceMotion ? .opacity : .scale(scale: 0.88, anchor: .top).combined(with: .opacity))
+        }
+      }
+      .animation(reduceMotion ? nil : .spring(duration: 0.44, bounce: 0.18), value: model.timerFinished)
       .environment(\.colorScheme, backgroundScheme)
       .mask(reveal)
       .contentShape(reveal)
@@ -172,6 +219,13 @@ struct NotchWidgets: View {
                 .scaleEffect(selected == tab && !reduceMotion ? 1.08 : 1)
                 .contentShape(Rectangle())
             }
+            .onDrop(of: tab == .share ? ["public.file-url"] : [],
+                    isTargeted: Binding(get: { false }, set: { inside in
+                      if inside && tab == .share && selected != tab {
+                        previousTab = selected
+                        withAnimation(reduceMotion ? nil : .spring(duration: 0.32)) { model.tab = tab }
+                      }
+                    })) { _ in false }
             .help(Text(title)).accessibilityLabel(Text(title))
             .accessibilityAddTraits(selected == tab ? .isSelected : [])
           }
@@ -202,11 +256,13 @@ struct NotchWidgets: View {
           NotchClipboard(store: store, paste: { item in
             let target = store.pasteTarget
             model.expand(false)
-            store.paste(item, to: target)
-          })
+            if let item { store.paste(item, to: target) }
+          }, menuTracking: { model.clipboardMenuOpen = $0 })
         case .music: NotchMediaView(model: model)
         case .timer: timer
         case .calendar, .notes: entries
+        case .translate: NotchTranslation(session: model.translator, store: store)
+        case .share: NotchTransfers(center: store.transfers, store: store)
         case .ai: NotchChat(store: store, chat: model.quickChat)
         }
       }
@@ -239,7 +295,10 @@ struct NotchWidgets: View {
           }
           Group {
             if model.showsTimerSummary {
-              Text(model.countdown.clock).monospacedDigit()
+              if model.timerFinished {
+                Image(systemName: "bell.badge.fill").foregroundStyle(.orange)
+                  .symbolEffect(.pulse, isActive: !reduceMotion).accessibilityLabel(Text("timer_finished"))
+              } else { Text(model.countdown.clock).monospacedDigit() }
             } else {
               Image(systemName: "chevron.down")
             }
@@ -279,7 +338,7 @@ struct NotchWidgets: View {
         Button(
           model.countdown.deadline == nil
             ? LocalizedStringKey("start_btn") : LocalizedStringKey("Pause")
-        ) { model.countdown.toggle() }
+        ) { model.toggleCountdown() }
         .buttonStyle(.borderedProminent)
         .buttonBorderShape(.capsule)
         .contentTransition(.opacity)
@@ -543,6 +602,27 @@ private struct EntrySurface: ViewModifier {
   }
 }
 
+struct NotchGlassTint: View {
+  static func strength(expanded: Bool, enabled: Bool, transparency: Double,
+                       reduceTransparency: Bool, contrast: ColorSchemeContrast) -> Double {
+    guard expanded, enabled, !reduceTransparency, contrast != .increased else { return 0 }
+    return min(1, max(0, transparency / 100))
+  }
+
+  let base: Color
+  let amount: Double
+
+  var body: some View {
+    LinearGradient(stops: [
+      .init(color: base, location: 0),
+      .init(color: base, location: 0.50),
+      .init(color: base.opacity(1 - amount * 0.12), location: 0.68),
+      .init(color: base.opacity(1 - amount * 0.54), location: 0.88),
+      .init(color: base.opacity(1 - amount * 0.82), location: 1),
+    ], startPoint: .top, endPoint: .bottom)
+  }
+}
+
 struct NotchReveal: Shape {
   var size: CGSize
   let island: Bool
@@ -637,6 +717,7 @@ struct Waveform: View {
 struct NotchPreferences: View {
   @ObservedObject var model: Notch
   @AppStorage("notch") var enabled = true
+  @AppStorage("onlineLyrics") private var onlineLyrics = true
   @State private var displays = NSScreen.screens
   var body: some View {
     Form {
@@ -669,6 +750,11 @@ struct NotchPreferences: View {
       Toggle("Expand on hover", isOn: $model.config.hover)
       Toggle("Auto collapse", isOn: $model.config.collapse)
       Toggle("Music waveform", isOn: $model.config.wave)
+      MediaSourceSettings(model: model)
+      Section("notch_lyrics") {
+        Toggle("notch_lyrics_auto", isOn: $onlineLyrics)
+        Text("notch_lyrics_hint").font(.caption).foregroundStyle(.secondary)
+      }
       Section("Widgets") {
         ForEach(WidgetTab.allCases, id: \.self) { tab in
           Toggle(
@@ -1044,5 +1130,106 @@ private struct NotchAIOrb: View {
           .scaleEffect(1 + 0.09 * sin(phase * 2))
       }.shadow(color: accent.opacity(0.4), radius: 4)
     }.accessibilityHidden(true)
+  }
+}
+
+struct NotchAlarm: View {
+  let mode: Countdown.Mode
+  let total: Int
+  let accent: Color
+  let dismiss: () -> Void
+  let restart: () -> Void
+  @Environment(\.accessibilityReduceMotion) private var reduce
+  @Environment(\.colorScheme) private var scheme
+  @State private var ringing = false
+
+  var body: some View {
+    VStack(spacing: 11) {
+      ZStack {
+        ForEach(0..<3) { i in
+          Circle().stroke(accent.opacity(0.75), lineWidth: 1.5)
+            .scaleEffect(ringing ? 1.8 : 1).opacity(ringing ? 0 : 1)
+            .animation(reduce ? nil : .easeOut(duration: 1.9).repeatForever(autoreverses: false)
+              .delay(0.55 * Double(i)), value: ringing)
+        }
+        Circle().fill(accent.gradient).shadow(color: accent.opacity(0.55), radius: 14)
+        Image(systemName: "bell.fill").font(.system(size: 29))
+          .foregroundStyle(.white).shadow(radius: 2)
+          .symbolEffect(.bounce, options: .repeat(3), value: ringing)
+      }.frame(width: 60, height: 60).padding(.bottom, 6)
+      Text("timer_finished").font(.system(size: 24, weight: .bold, design: .rounded))
+      HStack(spacing: 6) {
+        Text(LocalizedStringKey("notch_" + mode.rawValue))
+        Text(verbatim: "·  " + String(format: "%02d:%02d", total / 60, total % 60))
+      }.foregroundStyle(.secondary)
+      HStack(spacing: 12) {
+        Button("close", action: dismiss)
+        Button("timer_again", systemImage: "arrow.clockwise", action: restart)
+          .buttonStyle(.borderedProminent).tint(accent)
+      }.buttonBorderShape(.capsule).controlSize(.large)
+    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(RadialGradient(colors: [accent.opacity(0.29), .clear],
+                                 center: .top, startRadius: 5, endRadius: 340))
+      .background(scheme == .dark ? Color.black : .white)
+      .onAppear { ringing = !reduce }
+  }
+}
+
+private struct MediaSourceSettings: View {
+  @ObservedObject var model: Notch
+  @State private var connecting = false
+  @State private var status: LocalizedStringKey?
+  @AppStorage("mediaSource.youtubeMusic") private var desktop = false
+  var body: some View {
+    Section("media_sources") {
+      ForEach(MediaApp.allCases.filter { !$0.browser && $0 != .youtubeMusic }) { app in
+        SourceToggle(app: app, model: model)
+      }
+      if MediaApp.youtubeMusic.installedURL != nil {
+        Toggle("YouTube Music", isOn: $desktop)
+          .onChange(of: desktop) { _, _ in status = nil; model.refresh() }
+        if desktop {
+          Text("media_desktop_hint").font(.caption).foregroundStyle(.secondary)
+          HStack {
+            Button("media_connect") {
+              connecting = true
+              status = nil
+              Task {
+                defer { connecting = false }
+                do {
+                  try await DesktopMusic.shared.connect()
+                  status = "media_connected"
+                  model.refresh()
+                } catch { status = "media_connect_failed" }
+              }
+            }.disabled(connecting)
+            if connecting { ProgressView().controlSize(.small) }
+            if let status { Text(status).font(.caption) }
+          }
+        }
+      }
+      DisclosureGroup("YouTube / YouTube Music") {
+        Text("media_browser_hint").font(.caption).foregroundStyle(.secondary)
+        ForEach(MediaApp.allCases.filter { $0.browser && $0.installedURL != nil }) { app in
+          SourceToggle(app: app, model: model)
+        }
+      }
+    }
+  }
+
+  private struct SourceToggle: View {
+    let app: MediaApp
+    let model: Notch
+    @AppStorage private var enabled: Bool
+    init(app: MediaApp, model: Notch) {
+      self.app = app
+      self.model = model
+      _enabled = AppStorage(wrappedValue: app.defaultEnabled, app.preference)
+    }
+    var body: some View {
+      Toggle(app.name, isOn: $enabled)
+        .disabled(app.installedURL == nil)
+        .onChange(of: enabled) { _, _ in model.refresh() }
+    }
   }
 }

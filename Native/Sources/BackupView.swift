@@ -4,10 +4,11 @@ import UniformTypeIdentifiers
 @MainActor enum BackupSettings {
   static let boolKeys = [
     "aiEnabled", "soundEnabled", "showInDock", "closeAfterCopy", "runInTray",
-    "hideDuringScreenSharing", "automaticUpdates", "glassColor",
+    "hideDuringScreenSharing", "automaticUpdates", "glassColor", "notchGlass",
   ]
   static let stringKeys = [
     "language", "themeMode", "accentColor", "targetTranslationLanguage", "cloudImageHost", "aiMode",
+    "notchBackground", "fileHost", "tmp0.cc.ttl", "qurl.sh.ttl",
   ]
   static func capture(_ store: Store) -> Packet {
     let p = store.policy
@@ -20,7 +21,7 @@ import UniformTypeIdentifiers
         d.string(forKey: "excluded") ?? ExcludedApplications.defaults),
     ]
     for key in boolKeys + stringKeys { output[key] = d.object(forKey: key) }
-    for key in ["glassMode", "glassTransparency", "glassIntensity", "glassMotion"] {
+    for key in ["notchTransparency", "glassMode", "glassTransparency", "glassIntensity", "glassMotion"] {
       output[key] = d.object(forKey: key)
     }
     output["hasCompletedOnboarding"] = d.bool(forKey: "hasCompletedOnboarding")
@@ -83,6 +84,9 @@ import UniformTypeIdentifiers
     }
     if let motion = input["glassMotion"] as? String, GlassStyle.Motion(rawValue: motion) != nil {
       d.set(motion, forKey: "glassMotion")
+    }
+    if let amount = input["notchTransparency"] as? Double, (0...100).contains(amount) {
+      d.set(amount, forKey: "notchTransparency")
     }
     if let amount = input["glassTransparency"] as? Double, (0...100).contains(amount) {
       d.set(amount, forKey: "glassTransparency")

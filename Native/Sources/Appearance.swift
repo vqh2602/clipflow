@@ -35,33 +35,74 @@ enum AppLanguage {
   }
 }
 enum Palette {
-  static let colors: [(String, Int)] = [
-    ("indigo", 0x5E5CE6),
-    ("blue", 0x0A84FF),
-    ("mint", 0x30D158),
-    ("orange", 0xFF9F0A),
-    ("rose", 0xFF375F),
-    ("violet", 0xAF52DE),
-    ("slate", 0x8E8E93),
-    ("pastel_lavender", 0x7C67EE),
-    ("pastel_periwinkle", 0x6C8EEF),
-    ("pastel_sky", 0x4B9EF6),
-    ("pastel_cyan", 0x29B6F6),
-    ("pastel_mint", 0x26C6DA),
-    ("pastel_sage", 0x4DB6AC),
-    ("pastel_emerald", 0x4CAF50),
-    ("pastel_lime", 0x8BC34A),
-    ("pastel_butter", 0xF5A623),
-    ("pastel_apricot", 0xFB8C00),
-    ("pastel_peach", 0xFF7043),
-    ("pastel_coral", 0xFF5252),
-    ("pastel_rose", 0xEC407A),
-    ("pastel_sakura", 0xF06292),
-    ("pastel_lilac", 0xAB47BC),
-    ("pastel_plum", 0x8E24AA),
-    ("pastel_mocha", 0xA1785C),
-    ("pastel_slate", 0x78909C),
+  struct Group {
+    let title: String
+    let swatches: [(String, Int)]
+
+    init(_ title: String, _ swatches: [(String, Int)]) {
+      self.title = title
+      self.swatches = swatches
+    }
+  }
+
+  static let groups = [
+    Group("palette_classic", [
+      ("indigo", 0x5E5CE6),
+      ("blue", 0x0A84FF),
+      ("mint", 0x30D158),
+      ("orange", 0xFF9F0A),
+      ("rose", 0xFF375F),
+      ("violet", 0xAF52DE),
+      ("slate", 0x8E8E93),
+    ]),
+    Group("palette_pastel", [
+      ("pastel_lavender", 0x7C67EE),
+      ("pastel_periwinkle", 0x6C8EEF),
+      ("pastel_sky", 0x4B9EF6),
+      ("pastel_cyan", 0x29B6F6),
+      ("pastel_mint", 0x26C6DA),
+      ("pastel_sage", 0x4DB6AC),
+      ("pastel_emerald", 0x4CAF50),
+      ("pastel_lime", 0x8BC34A),
+      ("pastel_butter", 0xF5A623),
+      ("pastel_apricot", 0xFB8C00),
+      ("pastel_peach", 0xFF7043),
+      ("pastel_coral", 0xFF5252),
+      ("pastel_rose", 0xEC407A),
+      ("pastel_sakura", 0xF06292),
+      ("pastel_lilac", 0xAB47BC),
+      ("pastel_plum", 0x8E24AA),
+      ("pastel_mocha", 0xA1785C),
+      ("pastel_slate", 0x78909C),
+    ]),
+    Group("palette_cosmic", [
+      ("eclipse", 0x7142C8), ("nebula", 0xA94BFF), ("pulsar", 0xD343CC),
+      ("nova", 0xF33591), ("flare", 0xF54859), ("plasma", 0xFF6734),
+      ("solar", 0xFF932D), ("photon", 0xFFC14D), ("stardust", 0xFFDA92),
+    ]),
+    Group("palette_aurora", [
+      ("ion", 0xA6DE39), ("borealis", 0x56DF88), ("glow", 0x18E2AE),
+      ("polar", 0x00D4C7), ("frost", 0x40D3F7), ("arctic", 0x5399FF),
+      ("electric", 0x586AFF), ("ultraviolet", 0x8956FF), ("orchid", 0xCB76F4),
+    ]),
+    Group("palette_ocean", [
+      ("lagoon", 0x008579), ("reef", 0x00AC9A), ("aqua", 0x19BBD4),
+      ("surf", 0x009BC6), ("tide", 0x13789F), ("marine", 0x1964B8),
+      ("cobalt", 0x2D51D4), ("denim", 0x516BA5), ("mist", 0x779EBC),
+    ]),
+    Group("palette_forest", [
+      ("pine", 0x267467), ("spruce", 0x22835F), ("jade", 0x18A16A),
+      ("fern", 0x53A34A), ("moss", 0x728D35), ("olive", 0x93922D),
+      ("meadow", 0xAAC55A), ("eucalyptus", 0x87B896), ("lichen", 0x839D85),
+    ]),
+    Group("palette_earth", [
+      ("wine", 0xA3395C), ("brick", 0xB6473B), ("clay", 0xCA6546),
+      ("copper", 0xBF7937), ("ochre", 0xCF982B), ("sand", 0xD5B47E),
+      ("latte", 0xBD9882), ("taupe", 0x927A73), ("stone", 0x81777F),
+    ]),
   ]
+  static let colors = groups.flatMap(\.swatches)
+
   static func color(_ key: String) -> Color {
     color(rgb: rgb(for: key))
   }
@@ -95,12 +136,18 @@ enum Palette {
 struct ClipboardColors {
   let scheme: ColorScheme
 
+  var onGlass = false
+
   var panel: Color { adaptive(light: 0xF6F6F9, dark: 0x16171D) }
   var card: Color { adaptive(light: 0xFFFFFF, dark: 0x1E1F26) }
   var border: Color { adaptive(light: 0xE5E5EA, dark: 0x2C2D35) }
   var text: Color { adaptive(light: 0x18212F, dark: 0xF1F3F8) }
-  var secondaryText: Color { adaptive(light: 0x505968, dark: 0xB8BDCB) }
-  var link: Color { adaptive(light: 0x004DAA, dark: 0x8EBEFF) }
+  var secondaryText: Color {
+    onGlass ? adaptive(light: 0x303948, dark: 0xDBE0EE) : adaptive(light: 0x505968, dark: 0xB8BDCB)
+  }
+  var link: Color {
+    onGlass ? adaptive(light: 0x003673, dark: 0xC3E2FF) : adaptive(light: 0x004DAA, dark: 0x8EBEFF)
+  }
 
   private func adaptive(light: Int, dark: Int) -> Color {
     Palette.color(rgb: scheme == .dark ? dark : light)
@@ -223,9 +270,86 @@ struct LanguagePicker: View {
     }
   }
 }
+struct AccentPalettePicker: View {
+  @Binding var accent: String
+  @State private var expanded = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  private var accentName: String {
+    accent.replacingOccurrences(of: "_", with: " ").capitalized
+  }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      Button {
+        expanded.toggle()
+      } label: {
+        HStack(spacing: 8) {
+          Image(systemName: "chevron.right")
+            .font(.caption.bold()).foregroundStyle(.secondary)
+            .rotationEffect(.degrees(expanded ? 90 : 0))
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: expanded)
+          Text("accent_color").fixedSize(horizontal: false, vertical: true)
+          Spacer(minLength: 0)
+          Circle().fill(Palette.color(accent)).frame(width: 16, height: 16)
+          Text(verbatim: accentName).foregroundStyle(.secondary)
+            .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, minHeight: 32)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(Text("accent_color"))
+      .accessibilityValue(Text(verbatim: accentName))
+      .accessibilityHint(Text(expanded ? "palette_collapse" : "palette_expand"))
+
+      if expanded {
+        VStack(spacing: 9) {
+          ForEach(Palette.groups, id: \.title) { group in
+            HStack(alignment: .top, spacing: 10) {
+              Text(LocalizedStringKey(group.title))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minWidth: 88, minHeight: 25, alignment: .leading)
+              Spacer(minLength: 0)
+              LazyVGrid(columns: [GridItem(.adaptive(minimum: 25), spacing: 7)], spacing: 7) {
+                ForEach(group.swatches, id: \.0) { key, rgb in
+                  swatch(key, rgb: rgb)
+                }
+              }.frame(maxWidth: 281)
+            }
+          }
+        }
+        .padding(.top, 6).padding(.bottom, 10)
+        .fixedSize(horizontal: false, vertical: true)
+      }
+    }
+  }
+
+  private func swatch(_ key: String, rgb: Int) -> some View {
+    let selected = key == accent
+    let color = Palette.color(rgb: rgb)
+    let name = key.replacingOccurrences(of: "_", with: " ").capitalized
+    let hex = String(format: "#%06X", rgb)
+    return Button { accent = key } label: {
+      ZStack {
+        Circle().fill(color).frame(width: 20, height: 20)
+        if selected {
+          Circle().strokeBorder(color, lineWidth: 1.5)
+          Image(systemName: "checkmark").font(.caption.bold())
+            .foregroundStyle(Palette.foreground(on: rgb))
+        }
+      }.frame(width: 25, height: 25).contentShape(Circle())
+    }.buttonStyle(.plain).help(Text(verbatim: "\(name) · \(hex)"))
+      .accessibilityLabel(Text(verbatim: name))
+      .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+}
+
 struct AppearanceSettings: View {
   @AppStorage("themeMode") var theme = "system"
   @AppStorage("accentColor") var accent = "indigo"
+  @AppStorage("notchGlass") private var notchGlass = false
+  @AppStorage("notchTransparency") private var notchTransparency = 72.0
   @AppStorage("notchBackground") private var notchBackground = "#000000"
   private var notchBackgroundColor: Binding<Color> {
     Binding(
@@ -249,26 +373,19 @@ struct AppearanceSettings: View {
         Text("theme_light").tag("light")
         Text("theme_dark").tag("dark")
       }.pickerStyle(.segmented)
-      LabeledContent("accent_color") {
-        LazyVGrid(columns: Array(repeating: GridItem(.fixed(24)), count: 9), spacing: 7) {
-          ForEach(Palette.colors, id: \.0) { key, rgb in
-            Button {
-              accent = key
-            } label: {
-              Circle().fill(Palette.color(key)).frame(width: 21, height: 21).overlay {
-                if key == accent {
-                  Image(systemName: "checkmark").font(.caption.bold())
-                    .foregroundStyle(Palette.foreground(on: rgb))
-                }
-              }
-            }.buttonStyle(.plain).help(key.replacingOccurrences(of: "_", with: " "))
-              .accessibilityLabel(key)
-          }
-        }.frame(width: 286)
-      }
+      AccentPalettePicker(accent: $accent)
     }
     GlassSettings()
     Section("Touch Notch") {
+      Toggle("glass_liquid", isOn: $notchGlass)
+      if notchGlass {
+        LabeledContent("glass_transparency") {
+          Slider(value: $notchTransparency, in: 0...100, step: 1)
+            .frame(maxWidth: 210).accessibilityLabel(Text("glass_transparency"))
+          Text(notchTransparency / 100, format: .percent.precision(.fractionLength(0)))
+            .monospacedDigit().frame(width: 52, alignment: .trailing)
+        }
+      }
       ColorPicker("notch_background", selection: notchBackgroundColor, supportsOpacity: false)
       if notchBackground != "#000000" {
         Button("notch_background_reset") { notchBackground = "#000000" }
@@ -405,7 +522,24 @@ struct GlassStyle: Equatable {
     return value
   }
 
-  var cardOpacity: Double { enabled ? 1 - transparency * 0.48 : 1 }
+  // Transparency controls the tint above the live blur, never the blur itself.
+  // Reading surfaces retain more backing than the surrounding window.
+  private func coverage(minimum: Double) -> Double {
+    enabled ? 1 - transparency * (1 - minimum) : 1
+  }
+
+  func cardOpacity(in scheme: ColorScheme) -> Double {
+    // Light wallpaper washes out small labels sooner in dark mode.
+    let minimum = scheme == .dark ? 0.69 : 0.62
+    return coverage(minimum: liquid ? minimum : 0.52)
+  }
+  var insetOpacity: Double { liquid ? coverage(minimum: 0.64) : 1 }
+  var searchOpacity: Double { enabled ? 0.24 : 1 }
+  func paneOpacity(reading: Bool) -> Double {
+    if liquid { return coverage(minimum: reading ? 0.38 : 0.23) }
+    return coverage(minimum: reading ? 0.66 : 0.34)
+  }
+
   var edge: LinearGradient {
     let strength = 0.22 + 0.13 * Double(intensity)
     return LinearGradient(colors: [.white.opacity(strength), .white.opacity(0.06),
@@ -477,15 +611,14 @@ struct GlassPane: View {
   var body: some View {
     if style.enabled {
       let strength = Double(style.intensity)
-      let opacity = style.transparency * (reading ? 0.34 : style.liquid ? 0.94 : 0.66)
       ZStack {
         WindowBlur(style: style, radius: radius)
-        ClipboardColors(scheme: scheme).panel.opacity(1 - opacity)
-        LinearGradient(colors: [style.tint.opacity(0.08 + strength * 0.04), .clear,
+        ClipboardColors(scheme: scheme).panel.opacity(style.paneOpacity(reading: reading))
+        LinearGradient(colors: [style.tint.opacity(0.05 + strength * 0.025), .clear,
                                 style.tint.opacity(0.035)], startPoint: .topLeading, endPoint: .bottomTrailing)
           .opacity(style.transparency)
         if style.liquid {
-          LinearGradient(colors: [.white.opacity(0.055 + strength * 0.034), .clear, .clear],
+          LinearGradient(colors: [.white.opacity(0.035 + strength * 0.018), .clear, .clear],
                          startPoint: .topLeading, endPoint: .bottomTrailing)
             .opacity(style.transparency)
         }
@@ -544,6 +677,9 @@ private struct GlassSettings: View {
               .frame(maxWidth: 210).accessibilityLabel(Text("glass_transparency"))
             Text(amount / 100, format: .percent.precision(.fractionLength(0)))
               .monospacedDigit().frame(width: 52, alignment: .trailing)
+          }
+          if mode == .liquid {
+            Text("glass_clear_hint").font(.caption).foregroundStyle(.secondary)
           }
           Picker("glass_intensity", selection: $intensity) {
             Text("glass_soft").tag(0)

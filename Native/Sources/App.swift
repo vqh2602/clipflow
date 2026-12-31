@@ -92,12 +92,14 @@ struct MainView: View {
   @AppStorage("accentColor") private var accentKey = "indigo"
   @Environment(\.colorScheme) private var colorScheme
   @State var chatting = false
+  @State private var selection = HistorySelection()
+  @FocusState private var listFocused: Bool
   @State private var historyMatches = QuickSearchResults()
   var body: some View {
     let request = QuickSearchRequest(
       revision: store.historyRevision, filter: store.quickFilter, query: store.query)
     let visible = store.historyResults(for: request, search: historyMatches)
-    let colors = ClipboardColors(scheme: colorScheme)
+    let colors = ClipboardColors(scheme: colorScheme, onGlass: glass.liquid)
     let accent = Palette.color(accentKey)
     let searchingHistory = !request.query.isEmpty && !historyMatches.contains(request)
     let detail = store.selected.flatMap { store.historyItem($0) }.flatMap { clip in
@@ -131,19 +133,76 @@ struct MainView: View {
     NavigationSplitView {
       HistorySidebar(store: store, adding: $store.creatingCollection, vault: $store.showVault)
     } content: {
-      List(visible, selection: $store.selected) { item in
-        HistoryListCard(
-          item: item, selected: store.selected == item.id, accent: accent, colors: colors
-        )
-        .modifier(ContentEntrance())
-        .contextMenu { Actions(store: store, item: item) }
-        .draggable(ClipboardDrag.payload(for: item))
-        .padding(.horizontal, 12).padding(.vertical, 4)
-        .listRowBackground(glass.enabled ? Color.clear : colors.panel)
-        .listRowInsets(EdgeInsets())
-        .listRowSeparator(.hidden)
+      ScrollViewReader { proxy in
+        ScrollView {
+          LazyVStack(spacing: 0) {
+            ForEach(visible) { item in
+              let selected = selection.ids.isEmpty ? store.selected == item.id : selection.ids.contains(item.id)
+              HistoryListCard(item: item, selected: selected, accent: accent, colors: colors)
+                .modifier(ContentEntrance())
+                .padding(.horizontal, 12).padding(.vertical, 4)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                  listFocused = true
+                  choose(item.id, modifiers: NSEvent.modifierFlags, visible: visible)
+                }
+                .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
+                .accessibilityAction { choose(item.id, modifiers: [], visible: visible) }
+                .contextMenu {
+                  if selected && selection.ids.count > 1 {
+                    batchButtons(visible)
+                  } else {
+                    Actions(store: store, item: item)
+                  }
+                }
+                .draggable(ClipboardDrag.payload(for: item))
+                .id(item.id)
+            }
+          }
+        }
+        .focusable().focusEffectDisabled().focused($listFocused)
+        .onKeyPress { key in
+          guard !visible.isEmpty else { return .ignored }
+          if key.key == "a" && key.modifiers.contains(.command) {
+            selection.ids = Set(visible.map(\.id))
+            selection.anchor = visible.first?.id
+            store.selected = visible.last?.id
+          } else if key.key == .escape {
+            selection = HistorySelection()
+          } else if key.key == .upArrow || key.key == .downArrow {
+            let current = visible.firstIndex { $0.id == store.selected }
+            let index = min(visible.count - 1, max(0, (current ?? -1) + (key.key == .upArrow ? -1 : 1)))
+            choose(visible[index].id, modifiers: key.modifiers.contains(.shift) ? .shift : [], visible: visible)
+            proxy.scrollTo(visible[index].id)
+          } else if selection.ids.count > 1 && key.modifiers.contains(.command) && key.key == "c" {
+            transfer(visible, paste: false)
+          } else if selection.ids.count > 1 && key.key == .return {
+            transfer(visible, paste: true)
+          } else { return .ignored }
+          return .handled
+        }
       }.id(request.filter)
-        .listStyle(.plain)
+        .onChange(of: request.filter) { selection = HistorySelection() }
+        .onChange(of: request.query) { selection = HistorySelection() }
+        .onChange(of: selection.ids.isEmpty || searchingHistory ? nil : request.revision) {
+          guard !selection.ids.isEmpty, !searchingHistory else { return }
+          selection.ids.formIntersection(visible.map(\.id))
+          if !selection.ids.contains(store.selected ?? "") {
+            store.selected = visible.first { selection.ids.contains($0.id) }?.id
+          }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+          if selection.ids.count > 1 {
+            HStack {
+              Text("\(selection.ids.count)").monospacedDigit().bold()
+              Spacer(minLength: 2)
+              batchButtons(visible)
+              Button {
+                selection = HistorySelection()
+              } label: { Image(systemName: "xmark") }.help("cancel")
+            }.padding(9).background(.regularMaterial).tint(accent)
+          }
+        }
         .scrollContentBackground(.hidden)
         .background { GlassPane(fallback: colors.panel).ignoresSafeArea() }
         .navigationSplitViewColumnWidth(min: 270, ideal: 360)
@@ -177,7 +236,7 @@ struct MainView: View {
                            || HistorySearch(request.query).hasFilters)
             }.padding(.horizontal, 12).padding(.vertical, 9)
             Divider().overlay(colors.border)
-          }.background(colors.panel.opacity(glass.enabled ? 0.24 : 1))
+          }.background(colors.panel.opacity(glass.searchOpacity))
         }
         .onChange(of: store.focusSearch) { _, _ in
           if !store.showVault { searching = true }
@@ -199,6 +258,8 @@ struct MainView: View {
       ItemSheet(store: store, request: request).modifier(Appearance())
     }
     .overlay(alignment: .bottom) {
+      TransferBanner(center: store.transfers, store: store)
+      if !store.recognizing.isEmpty { OCRProgress() }
       if let message = store.notice {
         Text(message).padding(10).background(.ultraThickMaterial, in: Capsule()).padding()
           .allowsHitTesting(false)
@@ -248,6 +309,23 @@ struct MainView: View {
       Text(store.message ?? "")
     }
   }
+  private func choose(_ id: String, modifiers: NSEvent.ModifierFlags, visible: [Clip]) {
+    selection.choose(id, modifiers: modifiers, visible: visible, current: store.selected)
+    store.selected = selection.ids.contains(id) ? id : visible.first { selection.ids.contains($0.id) }?.id
+  }
+
+  @ViewBuilder private func batchButtons(_ visible: [Clip]) -> some View {
+    Button("copy", systemImage: "doc.on.doc") { transfer(visible, paste: false) }
+    Button("paste_all", systemImage: "doc.on.clipboard") { transfer(visible, paste: true) }
+      .buttonStyle(.borderedProminent)
+  }
+
+  private func transfer(_ visible: [Clip], paste: Bool) {
+    let items = visible.filter { selection.ids.contains($0.id) }
+    guard items.count == selection.ids.count else { return }
+    store.transferSelection(items, paste: paste)
+  }
+
   @ViewBuilder private func detailPane(_ detail: Clip?) -> some View {
     if let item = detail {
       Detail(store: store, item: item).id(item.id)
@@ -372,6 +450,7 @@ struct Detail: View {
           Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: 340)
         }.buttonStyle(.plain).help("preview")
           .sheet(isPresented: $previewImage) { ItemPreview(store: store, item: item) }
+        PreviewAddress(item: item).textSelection(.enabled)
         HStack {
           Button("preview", systemImage: "magnifyingglass") { previewImage = true }
             .labelStyle(.iconOnly).help("preview")
@@ -388,7 +467,7 @@ struct Detail: View {
           ScrollView {
             Text(text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
           }.frame(maxHeight: 80).padding(6).background(
-            .background, in: RoundedRectangle(cornerRadius: 8))
+            .background.opacity(glass.insetOpacity), in: RoundedRectangle(cornerRadius: 8))
         }
       } else {
         if let link = item.linkURL {
@@ -408,14 +487,18 @@ struct Detail: View {
           .frame(minHeight: scrollsDetail ? 156 : 60,
                  maxHeight: scrollsDetail ? 240 : .infinity)
           .padding(8)
-          .background(.background, in: RoundedRectangle(cornerRadius: 10))
+          .background(.background.opacity(glass.insetOpacity), in: RoundedRectangle(cornerRadius: 10))
           .overlay {
             RoundedRectangle(cornerRadius: 10)
               .strokeBorder(ClipboardColors(scheme: colorScheme).border)
               .allowsHitTesting(false)
           }
         HStack(spacing: 10) {
-          ClipShareButton(item: item)
+          if item.kind != "file", item.kind != "color", item.plainCopy != nil {
+            TextFormatMenu(store: store, item: item).fixedSize()
+          }
+          ClipShareButton(item: item).labelStyle(.iconOnly)
+          FileUploadButton(store: store, item: item).labelStyle(.iconOnly)
           if let result = Calculator.evaluate(item.content) {
             CalculationResultLabel(result: result).textSelection(.enabled)
             Button("Copy result") { store.copy(Clip(content: result, kind: "text")) }
@@ -627,7 +710,7 @@ struct QuickView: View {
     let selectedID = items.indices.contains(index) ? items[index].id : nil
     let shortcutItems = items.prefix(9)
     let searchingHistory = !input.query.isEmpty && !matches.contains(input)
-    let colors = ClipboardColors(scheme: colorScheme)
+    let colors = ClipboardColors(scheme: colorScheme, onGlass: glass.liquid)
     let accent = Palette.accent(accentKey)
     let shape = RoundedRectangle(cornerRadius: glass.enabled ? 26 : 20, style: .continuous)
     VStack(spacing: 0) {
@@ -714,6 +797,8 @@ struct QuickView: View {
         }
       }
       .overlay(alignment: .bottom) {
+        TransferBanner(center: store.transfers, store: store)
+        if !store.recognizing.isEmpty { OCRProgress() }
         if let notice = store.notice {
           Text(notice).padding(8).background(.thickMaterial, in: Capsule()).allowsHitTesting(false)
         }
@@ -750,8 +835,19 @@ struct QuickView: View {
     Button(action: action) {
       Image(systemName: symbol).font(.system(size: 13, weight: .semibold))
         .foregroundStyle(.secondary)
-        .frame(width: 32, height: 36)
+        .frame(width: 36, height: 36)
         .contentShape(Rectangle())
     }.buttonStyle(.plain).background { GlassControl() }.help(Text(title)).accessibilityLabel(Text(title))
+  }
+}
+
+private struct OCRProgress: View {
+  var body: some View {
+    HStack(spacing: 8) {
+      ProgressView().controlSize(.small)
+      Text("ocr_running").font(.callout.weight(.medium))
+    }.padding(.horizontal, 14).padding(.vertical, 9)
+      .background(.regularMaterial, in: Capsule()).padding(12)
+      .allowsHitTesting(false)
   }
 }

@@ -8,7 +8,14 @@ Mở ClipFlow.xcodeproj trong Xcode, chọn scheme ClipFlow và My Mac. Bản n�
 2. Bật Enable Monitoring nếu muốn ghi lịch sử. Lịch sử thường và ảnh được lưu cục bộ, không mã hóa, tại ~/Library/Application Support/com.clipflow.native/. Bộ lọc nhạy cảm có thể bỏ sót dữ liệu. Có thể loại trừ ứng dụng theo tên trong Settings.
 3. Sao chép văn bản hoặc ảnh rồi nhấn Control-V. Tự động dán cần quyền Accessibility. Nếu chưa cấp quyền, mục được chọn chỉ được sao chép. Dùng ← và → khi ô tìm kiếm trống để chọn thẻ, Enter để dán, ⌘1 đến ⌘9 để dán theo số thứ tự và Esc để đóng bảng.
 4. Tìm với type:url, app:Safari, note:"mẫu trả lời", folder:"Công việc", host:example.com, ext:pdf, is:pinned hoặc after:2026-01-01. Dùng More để ghim và thêm vào bộ sưu tập.
-5. Dùng Touch Notch để điều khiển Music hoặc Spotify. macOS có thể hỏi quyền Automation.
+5. Trong Cài đặt → Touch Notch → Nguồn nhạc, chọn trình phát cần theo dõi. Khi nhiều nguồn cùng phát, ClipFlow ưu tiên nguồn hiện tại. macOS có thể hỏi quyền Tự động hóa.
+
+## Nguồn nhạc trên Touch Notch
+
+- Apple Music và Spotify bật mặc định. Có thể bật thêm VLC nếu đã cài.
+- Với YouTube Music Desktop của th-ch, mở ứng dụng, bật plugin API Server ở 127.0.0.1 cổng 26538 với xác thực, rồi bấm Kết nối trong ClipFlow và chấp nhận yêu cầu. ClipFlow lưu mã truy cập trong Keychain.
+- Với YouTube và YouTube Music bản web, mở nhóm trình duyệt và bật riêng Safari, Chrome, Vivaldi, Edge hoặc Brave. ClipFlow dùng Apple Events để tìm tab phát tại www.youtube.com/watch và music.youtube.com/watch. Điều khiển chỉ hoạt động khi trình duyệt cho phép JavaScript từ Apple Events. Quyền này có phạm vi rộng hơn hai trang trên, nên chỉ cấp nếu bạn tin cậy các ứng dụng có quyền tự động hóa trình duyệt.
+- Nguồn mới mặc định tắt. ClipFlow không gửi tên video trên trình duyệt, tên bài trên YouTube Music Desktop hoặc tên tệp VLC đến dịch vụ tìm lời bài hát.
 
 ## Menu của mục clipboard
 
@@ -50,7 +57,7 @@ Mở Settings → Sharing trên cả hai máy. Trước khi ghép đôi, chọn 
 
 ## Dịch và cập nhật
 
-Translate gửi riêng đoạn văn bản đã chọn đến Google Translate sau khi bạn xác nhận. Settings → About cho phép tắt kiểm tra GitHub Releases khi khởi động. Ứng dụng tìm gói clipflow-macos-swift.zip ở các bản phát hành ổn định gần đây. Có thể hủy tải trước khi cài. Khi bạn xác nhận cài đặt, ClipFlow kiểm tra SHA-256 của gói, bundle ID, phiên bản và chữ ký trước khi thay ứng dụng. Bản cài có Team ID yêu cầu chữ ký phù hợp. Bản ad hoc chỉ kiểm tra tính hợp lệ của chữ ký và dựa vào mã băm do GitHub cung cấp. Tệp có bundle ID của Flutter sẽ bị từ chối. Quá trình cài tạo bản sao lưu cạnh ứng dụng.
+Khi bạn yêu cầu dịch, ClipFlow ưu tiên gói ngôn ngữ đã cài trên macOS 26 trở lên. Nếu không dịch được trên máy, ClipFlow gửi văn bản cần dịch đến Google Dịch. Settings → About cho phép tắt kiểm tra GitHub Releases khi khởi động. Ứng dụng tìm gói clipflow-macos-swift.zip ở các bản phát hành ổn định gần đây. Có thể hủy tải trước khi cài. Khi bạn xác nhận cài đặt, ClipFlow kiểm tra SHA-256 của gói, bundle ID, phiên bản và chữ ký trước khi thay ứng dụng. Bản cài có Team ID yêu cầu chữ ký phù hợp. Bản ad hoc chỉ kiểm tra tính hợp lệ của chữ ký và dựa vào mã băm do GitHub cung cấp. Tệp có bundle ID của Flutter sẽ bị từ chối. Quá trình cài tạo bản sao lưu cạnh ứng dụng.
 
 ## AI chạy trên máy
 

@@ -136,22 +136,37 @@ actor LinkArtworkCache {
   }
 }
 
-struct LinkThumbnail<Placeholder: View>: View {
+struct PreviewAddress: View {
+  @Environment(\.clipboardGlass) private var glass
   let item: Clip
-  @ViewBuilder let placeholder: () -> Placeholder
+  var terms: [String] = []
+  var compact = false
+  @Environment(\.colorScheme) private var scheme
+
+  var body: some View {
+    if item.previewAddress != nil {
+      let address = item.content.trimmingCharacters(in: .whitespacesAndNewlines)
+      Text(ClipboardSearchHighlight.text(address, terms: terms, scheme: scheme))
+        .font(.system(size: compact ? 11 : 13))
+        .foregroundStyle(ClipboardColors(scheme: scheme, onGlass: glass.liquid).link)
+        .lineLimit(1).truncationMode(.middle)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .help(Text(verbatim: address))
+    }
+  }
+}
+
+struct LinkThumbnail: View {
+  @Environment(\.clipboardGlass) private var glass
+  let item: Clip
+  let terms: [String]
+  var compact = false
+  @Environment(\.colorScheme) private var scheme
   @AppStorage("autoPreviews") private var automatic = false
   @State private var picture: NetworkPicture?
 
   var body: some View {
-    GeometryReader { bounds in
-      if let picture {
-        Image(decorative: picture.thumbnail, scale: 2)
-          .resizable().scaledToFit()
-          .frame(width: bounds.size.width, height: bounds.size.height)
-      } else {
-        placeholder().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-      }
-    }
+    content(picture: picture)
     .task(id: "\(automatic)-\(item.content)") {
       picture = nil
       guard automatic, let url = item.linkURL else { return }
@@ -159,9 +174,31 @@ struct LinkThumbnail<Placeholder: View>: View {
       if !Task.isCancelled { picture = result?.picture }
     }
   }
+
+  func content(picture: NetworkPicture?) -> some View {
+    VStack(alignment: .leading, spacing: 5) {
+      if let picture {
+        Image(decorative: picture.thumbnail, scale: 2)
+          .resizable().scaledToFit()
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+        PreviewAddress(item: item, terms: terms, compact: compact).layoutPriority(1)
+      } else {
+        if let url = item.linkURL, let info = item.preview {
+          Text(ClipboardSearchHighlight.text(info.display(url), terms: terms, scheme: scheme))
+            .lineLimit(compact ? 1 : 2).multilineTextAlignment(.leading)
+        }
+        Text(ClipboardSearchHighlight.text(item.content, terms: terms, scheme: scheme))
+          .font(.system(size: compact ? 12 : 13))
+          .foregroundStyle(ClipboardColors(scheme: scheme, onGlass: glass.liquid).link)
+          .lineLimit(compact ? 3 : 6).multilineTextAlignment(.leading).layoutPriority(1)
+      }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+  }
 }
 
 struct WebCard: View {
+  @Environment(\.clipboardGlass) private var glass
   @ObservedObject var store: Store
   let item: Clip
   let url: URL
@@ -232,7 +269,7 @@ struct WebCard: View {
               ? "preview_online" : "reload_preview"))
         }
       }
-    }.padding(9).background(.background, in: RoundedRectangle(cornerRadius: 12))
+    }.padding(9).background(.background.opacity(glass.insetOpacity), in: RoundedRectangle(cornerRadius: 12))
       .sheet(isPresented: $viewingImage) {
         if let cover { RemoteImagePreview(picture: cover) { store.copy(item) } }
       }

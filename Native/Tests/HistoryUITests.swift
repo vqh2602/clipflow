@@ -37,6 +37,23 @@ final class HistoryUITests: XCTestCase {
       }
     }
 
+    // Simulate even an untinted backdrop after blur, including both extremes
+    // of a black/white pattern and its blended midpoint.
+    let glass = GlassStyle(mode: .liquid, transparency: 1)
+    for scheme in [ColorScheme.light, .dark] {
+      let colors = ClipboardColors(scheme: scheme, onGlass: true)
+      let panel = try XCTUnwrap(NSColor(colors.panel).usingColorSpace(.sRGB))
+      let card = try XCTUnwrap(NSColor(colors.card).usingColorSpace(.sRGB))
+      for level in [0.0, 0.5, 1.0] {
+        let backdrop = NSColor(srgbRed: level, green: level, blue: level, alpha: 1)
+        let base = try XCTUnwrap(backdrop.blended(withFraction: glass.paneOpacity(reading: false), of: panel))
+        let surface = try XCTUnwrap(base.blended(withFraction: glass.cardOpacity(in: scheme), of: card))
+        for text in [colors.text, colors.secondaryText, colors.link] {
+          try verify(text, on: Color(nsColor: surface), "Liquid glass, \(scheme), \(level)")
+        }
+      }
+    }
+
     for (name, _) in Palette.colors {
       let accent = Palette.accent(name)
       try verify(accent.foreground, on: accent.background, name)
@@ -672,7 +689,32 @@ extension HistoryUITests {
     }
   }
 
+  func testLiquidGlassPreservesReadingSurfacesAtMaximum() {
+    var style = GlassStyle(mode: .liquid)
+    func layers() -> [Double] {
+      [style.paneOpacity(reading: false), style.paneOpacity(reading: true),
+       style.cardOpacity(in: .light), style.insetOpacity, style.cardOpacity(in: .dark)]
+    }
+    for step in 1...100 {
+      let previous = layers()
+      style.transparency = Double(step) / 100
+      for (before, after) in zip(previous, layers()) { XCTAssertLessThan(after, before) }
+      XCTAssertEqual(layers(), layers().sorted())
+    }
+    XCTAssertGreaterThanOrEqual(style.paneOpacity(reading: false), 0.2)
+    XCTAssertGreaterThanOrEqual(style.paneOpacity(reading: true), 0.35)
+    XCTAssertGreaterThanOrEqual(style.cardOpacity(in: .light), 0.5)
+    XCTAssertGreaterThanOrEqual(style.insetOpacity, 0.5)
+    style = style.resolved(reduceTransparency: true, reduceMotion: false, increasedContrast: false)
+    XCTAssertTrue(layers().allSatisfy { $0 == 1 })
+  }
+
   @MainActor func testGlassLayouts() async throws {
+    try await checkGlassLayout(transparency: 0.72)
+    try await checkGlassLayout(transparency: 1)
+  }
+
+  @MainActor private func checkGlassLayout(transparency: Double) async throws {
     let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
     let board = NSPasteboard.withUniqueName()
     defer {
@@ -686,7 +728,7 @@ extension HistoryUITests {
                   Clip(content: "#3254FA", kind: "color", source: "Design")]
     })
     store.selected = sample.id
-    let style = GlassStyle(mode: .liquid, transparency: 0.72, colored: true)
+    let style = GlassStyle(mode: .liquid, transparency: transparency, colored: true)
     for dark in [false, true] {
       for mini in [false, true] {
         let size = mini ? CGSize(width: 850, height: 282) : CGSize(width: 1000, height: 580)
@@ -708,11 +750,20 @@ extension HistoryUITests {
         defer { window.orderOut(nil) }
         try await Task.sleep(for: .milliseconds(420))
         XCTAssertEqual(view.bounds.size, size)
+        func activeBlurs(_ node: NSView) -> Int {
+          let children = node.subviews.reduce(0) { $0 + activeBlurs($1) }
+          guard let effect = node as? NSVisualEffectView, effect.state == .active,
+            effect.blendingMode == .behindWindow, effect.alphaValue == 1,
+            !effect.isHiddenOrHasHiddenAncestor else { return children }
+          return children + 1
+        }
+        XCTAssertGreaterThanOrEqual(activeBlurs(view), mini ? 1 : 3)
         let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: rep)
         let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
         let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
-        attachment.name = "Glass-\(mini ? "mini" : "main")-\(dark ? "dark" : "light")"
+        attachment.lifetime = .keepAlways
+        attachment.name = "Glass-\(transparency)-\(mini ? "mini" : "main")-\(dark ? "dark" : "light")"
         add(attachment)
       }
     }
@@ -747,5 +798,21 @@ extension HistoryUITests {
     XCTAssertTrue(store.deleteCollection("Renamed"))
     XCTAssertTrue(store.createCollection("Renamed"))
     XCTAssertEqual(store.library.folderIcon("Renamed"), "folder")
+  }
+}
+
+extension HistoryUITests {
+  func testThemeSwatchesHaveDistinctValuesAndStableKeys() {
+    let keys = Palette.colors.map(\.0)
+    XCTAssertEqual(Set(keys).count, keys.count)
+    XCTAssertEqual(Set(Palette.colors.map(\.1)).count, keys.count)
+    XCTAssertEqual(Palette.color("indigo"), Palette.color(rgb: 0x5E5CE6))
+    XCTAssertEqual(Palette.color("pastel_slate"), Palette.color(rgb: 0x78909C))
+    for group in Palette.groups {
+      XCTAssertFalse(group.swatches.isEmpty)
+      for language in AppLanguage.names.keys {
+        XCTAssertNotEqual(AppLanguage.text(group.title, language: language), group.title)
+      }
+    }
   }
 }

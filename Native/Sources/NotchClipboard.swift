@@ -2,7 +2,10 @@ import SwiftUI
 
 struct NotchClipboard: View {
   @ObservedObject var store: Store
-  let paste: (Clip) -> Void
+  let paste: (Clip?) -> Void
+  var menuTracking: (Bool) -> Void = { _ in }
+  @State private var menuItem: String?
+  @State private var hovered: String?
   @State private var filter = QuickFilter()
   @Namespace private var chipSelection
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -51,8 +54,11 @@ struct NotchClipboard: View {
         ScrollView(.horizontal, showsIndicators: false) {
           LazyHStack(spacing: 10) {
             ForEach(results) { item in
-              NotchCard(item: item, search: search) {
-                paste(item)
+              NotchCard(
+                store: store, item: item, search: search,
+                selected: (menuItem ?? store.selected) == item.id, finish: paste
+              ).onHover { inside in
+                if inside { hovered = item.id } else if hovered == item.id { hovered = nil }
               }
             }
           }
@@ -60,6 +66,17 @@ struct NotchClipboard: View {
         }.id(filter).frame(maxHeight: .infinity)
       }
     }
+    .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in
+      if let hovered, menuItem == nil {
+        menuItem = hovered
+        menuTracking(true)
+      }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in
+      menuItem = nil
+      menuTracking(false)
+    }
+    .onDisappear { menuTracking(false) }
     .task(id: request) {
       guard !request.query.isEmpty, !matches.contains(request) else { return }
       let items = await request.results(in: store.filteredHistory(request.filter))
@@ -87,19 +104,26 @@ struct NotchClipboard: View {
   }
 }
 private struct NotchCard: View {
+  let store: Store
   let item: Clip
   let search: HistorySearch
-  let paste: () -> Void
+  let selected: Bool
+  let finish: (Clip?) -> Void
   @Environment(\.colorScheme) private var scheme
   @AppStorage("accentColor") private var accentKey = "indigo"
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var hover = false
   var body: some View {
-    Button(action: paste) {
+    Button(action: { finish(item) }) {
       VStack(alignment: .leading, spacing: 6) {
         Group {
           if let data = item.image {
-            ClipboardThumbnail(data: data, imageKey: item.imageKey)
+            VStack(spacing: 4) {
+              ClipboardThumbnail(data: data, imageKey: item.imageKey)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+              PreviewAddress(item: item, terms: search.terms, compact: true)
+                .padding(.horizontal, 6).layoutPriority(1)
+            }
           } else if item.kind == "color", let swatch = Swatch.parse(item.content) {
             swatch.color.overlay(
               Text(ClipboardSearchHighlight.text(item.content, terms: search.terms, scheme: scheme))
@@ -107,10 +131,7 @@ private struct NotchCard: View {
                 .padding(4).background(.black.opacity(0.6), in: Capsule())
             )
           } else if item.linkURL != nil {
-            LinkThumbnail(item: item) {
-              Text(ClipboardSearchHighlight.text(item.cardText, terms: search.terms, scheme: scheme))
-                .lineLimit(4).padding(7)
-            }
+            LinkThumbnail(item: item, terms: search.terms, compact: true).padding(6)
           } else if item.kind == "file" {
             FileCard(item: item, compact: true, searchTerms: search.terms)
           } else {
@@ -141,7 +162,15 @@ private struct NotchCard: View {
         }
       }.font(.caption).padding(9).frame(width: 175, height: 143)
         .background(.primary.opacity(hover ? 0.24 : 0.10), in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(.primary.opacity(hover ? 0.4 : 0.13)))
+        .overlay {
+          let shape = RoundedRectangle(cornerRadius: 14)
+          if hover || selected {
+            CosmicCardBorder(accent: Palette.color(accentKey), reduceMotion: reduceMotion)
+              .allowsHitTesting(false).accessibilityHidden(true)
+          } else {
+            shape.strokeBorder(.primary.opacity(0.13))
+          }
+        }
         .contentShape(Rectangle())
     }.buttonStyle(.plain)
     .offset(y: hover && !reduceMotion ? -2 : 0)
@@ -149,8 +178,85 @@ private struct NotchCard: View {
       withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.16)) { hover = inside }
     }
     .onDrag { ClipboardDrag.externalProvider(for: item) }
+    .contextMenu {
+      Actions(store: store, item: item, finish: finish, confirmRemoval: { clip in
+        finish(nil)
+        store.showMain()
+        store.deletion = clip
+      })
+    }
     .help("copy_and_paste")
     .modifier(ContentEntrance())
   }
 
+}
+
+// Each unit travels from the midpoint of one rounded corner to the next.
+struct CardOrbit {
+  let size: CGSize
+  let radius = 12.5
+  func point(_ phase: Double) -> CGPoint {
+    let side = Int(floor(phase)) & 3
+    let width = (side.isMultiple(of: 2) ? size.width : size.height) - 28
+    let arc = radius * .pi / 4
+    let distance = (phase - floor(phase)) * (width + 2 * arc) - arc
+    let x: Double
+    let y: Double
+    if distance < 0 || distance > width {
+      let offset = distance < 0 ? 0.0 : width
+      let angle = (distance - offset) / radius
+      x = 14 + offset + radius * sin(angle)
+      y = 14 - radius * cos(angle)
+    } else {
+      x = 14 + distance
+      y = 1.5
+    }
+    switch side {
+    case 0: return CGPoint(x: x, y: y)
+    case 1: return CGPoint(x: size.width - y, y: x)
+    case 2: return CGPoint(x: size.width - x, y: size.height - y)
+    default: return CGPoint(x: y, y: size.height - x)
+    }
+  }
+}
+
+private struct CosmicCardBorder: View {
+  let accent: Color
+  let reduceMotion: Bool
+  @State private var start = Date()
+
+  var body: some View {
+    TimelineView(.animation(minimumInterval: 1 / 60, paused: reduceMotion)) { tick in
+      CosmicFrame(accent: accent, elapsed: reduceMotion ? 0 : max(0, tick.date.timeIntervalSince(start)))
+    }
+  }
+}
+
+private struct CosmicFrame: View {
+  let accent: Color
+  let elapsed: Double
+
+  var body: some View {
+    Canvas { context, size in
+      let orbit = CardOrbit(size: size)
+      let rect = CGRect(origin: .zero, size: size).insetBy(dx: 1.5, dy: 1.5)
+      let outline = Path(roundedRect: rect, cornerRadius: orbit.radius, style: .circular)
+      context.stroke(outline, with: .color(accent.opacity(0.35)), lineWidth: 1)
+      let time = elapsed / 1.05
+      let phase = time - 0.095 * sin(time * 2 * .pi)
+      let gradient = Gradient(colors: [accent.opacity(0), accent, accent, accent.opacity(0)])
+      for index in 0...1 {
+        let center = phase + Double(index * 2)
+        let start = orbit.point(center - 0.22)
+        let end = orbit.point(center + 0.22)
+        var line = Path()
+        line.move(to: start)
+        for step in -10...11 {
+          line.addLine(to: orbit.point(center + Double(step) * 0.02))
+        }
+        context.stroke(line, with: .linearGradient(gradient, startPoint: start, endPoint: end),
+                       style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+      }
+    }
+  }
 }

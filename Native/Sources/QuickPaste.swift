@@ -389,7 +389,7 @@ struct QuickCard: View {
   @State private var hovered = false
 
   var body: some View {
-    let colors = ClipboardColors(scheme: colorScheme)
+    let colors = ClipboardColors(scheme: colorScheme, onGlass: glass.liquid)
     let badge = ClipboardColors.badge(for: item.kind)
     let header = glass.enabled ? (background: badge.background.opacity(0.14), foreground: colors.text) : badge
     let shape = RoundedRectangle(cornerRadius: 16)
@@ -416,8 +416,8 @@ struct QuickCard: View {
           }
         } label: {
           Image(systemName: item.pinned ? "pin.fill" : "pin")
-            .frame(width: 28, height: 30)
-            .background(header.foreground.opacity(item.pinned ? 0.16 : 0), in: Capsule())
+            .frame(width: 30, height: 30)
+            .background(header.foreground.opacity(item.pinned ? 0.16 : 0), in: Circle())
             .contentShape(Rectangle())
         }.buttonStyle(.plain)
           .accessibilityLabel(Text(item.pinned ? "unpin" : "pin"))
@@ -460,7 +460,7 @@ struct QuickCard: View {
     }.foregroundStyle(colors.text)
       .modifier(ContentEntrance())
       .frame(width: 292)
-      .background(colors.card.opacity(glass.cardOpacity))
+      .background(colors.card.opacity(glass.cardOpacity(in: colors.scheme)))
       .clipShape(shape)
       .overlay(
         shape.strokeBorder(
@@ -483,16 +483,16 @@ struct QuickCard: View {
   @ViewBuilder private func preview(colors: ClipboardColors) -> some View {
     if let data = item.image {
       let shape = RoundedRectangle(cornerRadius: 9)
-      ClipboardThumbnail(data: data, imageKey: item.imageKey)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(colors.panel, in: shape)
-        .clipShape(shape)
-        .overlay { shape.strokeBorder(colors.border).allowsHitTesting(false) }
-    } else if item.linkURL != nil {
-      LinkThumbnail(item: item) {
-        Text(ClipboardSearchHighlight.text(item.cardText, terms: terms, scheme: colorScheme))
-          .font(.system(size: 13)).foregroundStyle(colors.link).lineLimit(6)
+      VStack(spacing: 5) {
+        ClipboardThumbnail(data: data, imageKey: item.imageKey)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .background(colors.panel.opacity(glass.insetOpacity), in: shape)
+          .clipShape(shape)
+          .overlay { shape.strokeBorder(colors.border).allowsHitTesting(false) }
+        PreviewAddress(item: item, terms: terms).layoutPriority(1)
       }
+    } else if item.linkURL != nil {
+      LinkThumbnail(item: item, terms: terms)
     } else if item.kind == "file" {
       FileCard(item: item, compact: true)
     } else {

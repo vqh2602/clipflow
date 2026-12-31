@@ -88,3 +88,19 @@ extension SmartToolsTests {
         "UTC: 2026-01-03T13:14:15.234Z") == true)
   }
 }
+
+extension SmartToolsTests {
+  func testSpreadsheetAndListFormatting() {
+    let input = "  A \u{00a0} B\t\t C  \r\n\t\t\r\n\"D\nE\"\t F \tG"
+    XCTAssertEqual(Transform.cleanSheet.apply(input), "A B\t\tC\nD E\tF\tG")
+    XCTAssertEqual(Transform.cellsToList.apply(input), "A B\nC\nD E\nF\nG")
+    XCTAssertEqual(Transform.commaList.apply(input), "A B, C, D E, F, G")
+    XCTAssertEqual(Transform.cleanSpaces.apply(" a  b\u{200B}  \r\n c "), "a b\nc")
+    XCTAssertEqual(Transform.removeBlankLines.apply(" a\n  \n\nb"), " a\nb")
+    XCTAssertEqual(Transform.singleLine.apply(" a \t b\n  c"), "a b c")
+    XCTAssertEqual(Transform.splitList.apply("A, B; C|D\tE"), "A\nB\nC\nD\nE")
+    XCTAssertEqual(Transform.restoreList.apply("1. Một 2. Hai • Ba • Bốn"), "1. Một\n2. Hai\n• Ba\n• Bốn")
+    XCTAssertEqual(Transform.stripBullets.apply("1. Một\n• Hai\n- Ba\n-42"), "Một\nHai\nBa\n-42")
+    XCTAssertEqual(Set(Transform.menuGroups.flatMap { $0 }), Set(Transform.allCases).subtracting([.calculate, .cleanLink]))
+  }
+}

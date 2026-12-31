@@ -185,7 +185,7 @@ struct HistorySidebar: View {
   @AppStorage("accentColor") var accent = "indigo"
   @Environment(\.colorScheme) private var colorScheme
   var body: some View {
-    let colors = ClipboardColors(scheme: colorScheme)
+    let colors = ClipboardColors(scheme: colorScheme, onGlass: glass.liquid)
     List {
       Section("library") {
         ForEach(["All", "Pinned", "image", "url", "code"], id: \.self) { key in
@@ -361,11 +361,12 @@ struct HistoryListCard: View {
           let thumbnailShape = RoundedRectangle(cornerRadius: 6)
           ClipboardThumbnail(data: bytes, imageKey: item.imageKey)
             .frame(width: 58, height: 44)
-            .background(colors.panel, in: thumbnailShape)
+            .background(colors.panel.opacity(glass.insetOpacity), in: thumbnailShape)
             .clipShape(thumbnailShape)
             .overlay { thumbnailShape.strokeBorder(colors.border).allowsHitTesting(false) }
             .accessibilityHidden(true)
           VStack(alignment: .leading, spacing: 4) {
+            PreviewAddress(item: item)
             if let metadata = item.displayMetadata {
               Text(verbatim: metadata).lineLimit(1).font(.system(size: 12, weight: .medium))
             }
@@ -380,13 +381,20 @@ struct HistoryListCard: View {
                 RoundedRectangle(cornerRadius: 4).strokeBorder(colors.border)
               }.accessibilityHidden(true)
           }
-          Text(verbatim: item.cardText)
-            .font(
-              .system(size: 13, weight: .medium,
-                      design: ["code", "json"].contains(item.kind) ? .monospaced : .default)
-            )
-            .lineSpacing(2).lineLimit(2)
-            .foregroundStyle(item.kind == "url" ? colors.link : colors.text)
+          if let url = item.linkURL, let info = item.preview {
+            VStack(alignment: .leading, spacing: 3) {
+              Text(verbatim: info.display(url)).fontWeight(.medium).lineLimit(1)
+              PreviewAddress(item: item)
+            }
+          } else {
+            Text(verbatim: item.cardText)
+              .font(
+                .system(size: 13, weight: .medium,
+                        design: ["code", "json"].contains(item.kind) ? .monospaced : .default)
+              )
+              .lineSpacing(2).lineLimit(2)
+              .foregroundStyle(item.kind == "url" ? colors.link : colors.text)
+          }
         }
         if item.kind == "text", let result = Calculator.evaluate(item.content) {
           CalculationResultLabel(result: result)
@@ -398,7 +406,7 @@ struct HistoryListCard: View {
     .padding(.horizontal, 10).padding(.vertical, 8)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background {
-      shape.fill(colors.card.opacity(glass.cardOpacity)).overlay {
+      shape.fill(colors.card.opacity(glass.cardOpacity(in: colors.scheme))).overlay {
         if selected { shape.fill(accent.opacity(0.10)) }
       }
     }
@@ -556,10 +564,10 @@ struct FilterMenu: View {
         .font(.system(size: 13, weight: .semibold))
         .foregroundStyle(active ? accent.foreground : accent.background)
         .frame(width: 27, height: 27)
-        .background(active ? accent.background : .clear, in: RoundedRectangle(cornerRadius: 7))
+        .background(active ? accent.background : .clear, in: Circle())
     }
     .menuStyle(.borderlessButton).menuIndicator(compact ? .hidden : .visible).fixedSize()
-    .frame(width: compact ? 32 : nil, height: compact ? 36 : nil)
+    .frame(width: compact ? 36 : nil, height: compact ? 36 : nil)
     .tint(active ? accent.foreground : accent.background)
     .background { if compact { GlassControl() } }
     .accessibilityLabel(Text("filter_by_type"))
@@ -868,5 +876,32 @@ struct CollectionEditor: View {
     }
     .padding(22).frame(width: 402).tint(accent)
     .onAppear { if existing == nil { field = .title } }
+  }
+}
+
+struct HistorySelection {
+  var ids = Set<String>()
+  var anchor: String?
+
+  mutating func choose(
+    _ id: String, modifiers: NSEvent.ModifierFlags, visible: [Clip], current: String?
+  ) {
+    let toggle = modifiers.contains(.command)
+    if ids.isEmpty, let current, visible.contains(where: { $0.id == current }) {
+      ids.insert(current)
+      anchor = current
+    }
+    if modifiers.contains(.shift),
+       let start = visible.firstIndex(where: { $0.id == anchor }),
+       let end = visible.firstIndex(where: { $0.id == id }) {
+      let range = visible[min(start, end)...max(start, end)].map(\.id)
+      if toggle { ids.formUnion(range) } else { ids = Set(range) }
+    } else if toggle && ids.remove(id) != nil {
+      anchor = visible.first { ids.contains($0.id) }?.id
+    } else {
+      if !toggle { ids.removeAll() }
+      ids.insert(id)
+      anchor = id
+    }
   }
 }

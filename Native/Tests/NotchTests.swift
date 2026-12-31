@@ -250,9 +250,11 @@ extension NotchTests {
     let encoder = JSONEncoder()
     var config = try JSONDecoder().decode(NotchConfig.self, from: encoder.encode(old))
     config.migrateWidgets()
-    XCTAssertEqual(config.visibleTabs(aiEnabled: true), [.notes, .ai])
-    XCTAssertEqual(config.visibleTabs(aiEnabled: false), [.notes])
+    XCTAssertEqual(config.visibleTabs(aiEnabled: true), [.notes, .ai, .share, .translate])
+    XCTAssertEqual(config.visibleTabs(aiEnabled: false), [.notes, .share, .translate])
     config.tabs.remove(.ai)
+    config.tabs.remove(.share)
+    config.tabs.remove(.translate)
     var saved = try JSONDecoder().decode(NotchConfig.self, from: encoder.encode(config))
     saved.migrateWidgets()
     XCTAssertEqual(saved.tabs, [.notes])
@@ -322,5 +324,372 @@ extension NotchTests {
     let question = "Tính 21 + 21, trả lời bằng số."
     XCTAssertEqual(AgentIntent.resolve(wrong, question: question, hasSelection: false)?.operation, .chat)
     XCTAssertEqual(AgentIntent.resolve(wrong, question: "Tính tổng hóa đơn trong clipboard", hasSelection: false)?.operation, .analyze)
+  }
+}
+
+extension NotchTests {
+  func testAlarmFiresOnceAndIgnoresPause() {
+    var timer = Countdown()
+    let start = Date()
+    timer.configure(.custom, options: NotchConfig(), custom: 1)
+    timer.toggle(now: start)
+    timer.toggle(now: start.addingTimeInterval(20))
+    XCTAssertFalse(timer.tick(now: start.addingTimeInterval(70)))
+    timer.toggle(now: start.addingTimeInterval(75))
+    XCTAssertFalse(timer.tick(now: start.addingTimeInterval(114)))
+    XCTAssertTrue(timer.tick(now: start.addingTimeInterval(116)))
+    XCTAssertFalse(timer.tick(now: start.addingTimeInterval(120)))
+    timer.toggle(now: start.addingTimeInterval(121))
+    XCTAssertEqual(timer.remaining, 60)
+    XCTAssertTrue(timer.tick(now: start.addingTimeInterval(181)))
+  }
+
+  func testLocalLyricsTimingAndFallback() throws {
+    let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    func read() -> TrackLyrics? { TrackLyrics.local(artist: "A", title: "B", directory: root) }
+    XCTAssertNil(read())
+    try Data("First\r\nSecond".utf8).write(to: root.appending(path: "A - B.txt"))
+    XCTAssertEqual(read()?.lines.count, 2)
+    XCTAssertNil(read()?.active(at: 3))
+    try Data("[offset:100]\n[00:02.20][00:08]Two\n[00:01]One".utf8)
+      .write(to: root.appending(path: "A - B.lrc"))
+    let timed = try XCTUnwrap(read())
+    XCTAssertEqual(timed.lines.map(\.text), ["One", "Two", "Two"])
+    XCTAssertNil(timed.active(at: 0.5))
+    XCTAssertEqual(timed.active(at: 2.11), 1)
+    XCTAssertEqual(timed.active(at: 8), 2)
+    XCTAssertEqual(timed.active(at: 1), 0)
+    XCTAssertNil(TrackLyrics("[ti:Example]\n  "))
+  }
+
+  @MainActor func testAlarmAndLyricsLayout() async throws {
+    let lyrics = try XCTUnwrap(TrackLyrics("[00:01]Dòng đầu tiên\n[00:02]Dòng thứ hai\n[00:04]Dòng cuối"))
+    let body = VStack(spacing: 8) {
+      NotchAlarm(mode: .focus, total: 1500, accent: .purple, dismiss: {}, restart: {})
+        .frame(width: 660, height: 260)
+      LyricsPanel(lyrics: lyrics, position: 3, playing: false, accent: .purple)
+        .frame(width: 272, height: 190)
+    }.background(.black).environment(\.colorScheme, .dark)
+      .environment(\.locale, Locale(identifier: "vi"))
+    let view = NSHostingView(rootView: body)
+    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 660, height: 458),
+                        styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+    panel.contentView = view
+    panel.alphaValue = 0
+    panel.orderFrontRegardless()
+    defer { panel.orderOut(nil) }
+    try await Task.sleep(for: .milliseconds(530))
+    XCTAssertEqual(view.bounds.size, CGSize(width: 660, height: 458))
+    let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+    view.cacheDisplay(in: view.bounds, to: rep)
+    let attachment = XCTAttachment(data: try XCTUnwrap(rep.representation(using: .png, properties: [:])),
+                                  uniformTypeIdentifier: "public.png")
+    attachment.lifetime = .keepAlways
+    add(attachment)
+  }
+}
+
+extension NotchTests {
+  @MainActor func testGlassTintOnlyFadesWhenExpanded() throws {
+    for height in [26, 260] {
+      for base in [Color.black, Color.purple] {
+        let expanded = height == 260
+        let amount = NotchGlassTint.strength(expanded: expanded, enabled: true,
+          transparency: 80, reduceTransparency: false, contrast: .standard)
+        XCTAssertEqual(amount, expanded ? 0.8 : 0)
+        let view = NotchGlassTint(base: base, amount: amount)
+          .frame(width: 16, height: CGFloat(height))
+        let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(ImageRenderer(content: view).cgImage))
+        func alpha(_ y: Int) throws -> CGFloat {
+          try XCTUnwrap(bitmap.colorAt(x: 8, y: y)).alphaComponent
+        }
+        XCTAssertEqual(try alpha(1), 1, accuracy: 0.01)
+        XCTAssertEqual(try alpha(height / 3), 1, accuracy: 0.01)
+        if !expanded {
+          for y in 0..<height { XCTAssertEqual(try alpha(y), 1, accuracy: 0.01) }
+          continue
+        }
+        XCTAssertGreaterThan(try alpha(height / 2), try alpha(height * 3 / 4))
+        XCTAssertGreaterThan(try alpha(height * 3 / 4), try alpha(height - 1))
+        XCTAssertLessThan(try alpha(height - 1), 0.42)
+      }
+    }
+  }
+}
+
+extension NotchTests {
+  func testAutomaticLyricsMatch() throws {
+    let query = LyricsQuery(title: "Thử + A&B", artist: "Demo", album: "Album", duration: 100)
+    let url = try XCTUnwrap(query.request?.url)
+    XCTAssertEqual(url.host, "lrclib.net")
+    XCTAssertTrue(url.absoluteString.contains("%2B"))
+    XCTAssertEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.map(\.value),
+                   [query.title, query.artist])
+    let data = Data("""
+      [
+        {"trackName":"Thử + A&B","artistName":"Other","duration":100,"syncedLyrics":"[00:01]Wrong artist"},
+        {"trackName":"Thử + A&B","artistName":"Demo","duration":130,"syncedLyrics":"[00:01]Wrong version"},
+        {"trackName":"Thử + A&B","artistName":"Demo","duration":100,"plainLyrics":"Plain"},
+        {"trackName":"Thử + A&B","artistName":"DEMO","duration":101,"albumName":"Album","syncedLyrics":"[00:01]Example"}
+      ]
+      """.utf8)
+    let result = try XCTUnwrap(query.bestMatch(in: data))
+    XCTAssertTrue(result.timed)
+    XCTAssertEqual(result.lines.first?.text, "Example")
+    XCTAssertNil(try query.bestMatch(in: Data("[]".utf8)))
+    XCTAssertNil(try LyricsQuery(title: "Other", artist: query.artist, album: "", duration: 100).bestMatch(in: data))
+    XCTAssertNil(LyricsQuery(title: "A", artist: "", album: "", duration: 0).request)
+  }
+}
+
+extension NotchTests {
+  func testIncompleteSearchEntriesDoNotHideSyncedLyrics() throws {
+    let query = LyricsQuery(title: "Love Options", artist: "BESTie", album: "Mini Album Repackage", duration: 192)
+    let data = Data("""
+      [
+        {"trackName":"Love Options","artistName":"BESTie","duration":null,"syncedLyrics":"[00:01]Missing duration"},
+        {"trackName":"Love Options","artistName":"BESTIE","duration":194,"syncedLyrics":"[00:01]Alternate"},
+        null,
+        {"trackName":"Love Options","artistName":"BESTie","duration":192,"syncedLyrics":"[00:01]Fixture"},
+        {"duration":"unknown"}
+      ]
+      """.utf8)
+    let result = try XCTUnwrap(query.bestMatch(in: data))
+    XCTAssertTrue(result.timed)
+    XCTAssertEqual(result.lines.first?.text, "Fixture")
+    XCTAssertThrowsError(try query.bestMatch(in: Data("not JSON".utf8)))
+  }
+}
+
+extension NotchTests {
+  func testNotchPronunciation() throws {
+    let req = try Translation.request(text: "你好", target: "en", readings: true)
+    let query = URLComponents(url: try XCTUnwrap(req.url), resolvingAgainstBaseURL: false)
+    XCTAssertEqual(query?.queryItems?.filter { $0.name == "dt" }.compactMap(\.value), ["t", "rm"])
+    let data = Data(#"[[["Hello world","你好"],[null,null,null,"Nǐ hǎo"]],null,"zh-CN"]"#.utf8)
+    let value = try SpokenTranslation.parse(data, input: "你好", source: "auto", target: "en")
+    XCTAssertEqual(value.language, "zh-CN")
+    XCTAssertEqual(value.inputReading, "Nǐ hǎo")
+    XCTAssertEqual(value.outputReading, "/həˈloʊ wɝld/")
+    let reverse = Data(#"[[["你好","hello"],[null,null,"Nǐ hǎo","hello"]],null,"en"]"#.utf8)
+    XCTAssertEqual(try SpokenTranslation.parse(reverse, input: "hello", source: "en", target: "zh-CN").outputReading, "Nǐ hǎo")
+  }
+
+  @MainActor func testTranslationCardAndSwap() async throws {
+    let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    let board = NSPasteboard.withUniqueName()
+    defer {
+      board.releaseGlobally()
+      try? FileManager.default.removeItem(at: root)
+    }
+    let store = Store(storage: Storage(directory: root), board: board)
+    let session = NotchTranslationSession()
+    session.target = "zh-CN"
+    session.input = "Hello"
+    session.result = SpokenTranslation(text: "你好", language: "en", inputReading: "/həˈloʊ/", outputReading: "Nǐ hǎo")
+    let view = NSHostingView(rootView: NotchTranslation(session: session, store: store)
+      .frame(width: 628, height: 194).background(.black)
+      .environment(\.colorScheme, .dark).environment(\.locale, Locale(identifier: "vi")))
+    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 628, height: 194),
+                        styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+    panel.contentView = view
+    panel.alphaValue = 0
+    panel.orderFrontRegardless()
+    defer { panel.orderOut(nil) }
+    try await Task.sleep(for: .milliseconds(580))
+    XCTAssertEqual(view.bounds.size, CGSize(width: 628, height: 194))
+    let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+    view.cacheDisplay(in: view.bounds, to: rep)
+    let attachment = XCTAttachment(data: try XCTUnwrap(rep.representation(using: .png, properties: [:])),
+                                  uniformTypeIdentifier: "public.png")
+    attachment.lifetime = .keepAlways
+    add(attachment)
+    session.swap()
+    XCTAssertEqual(session.input, "你好")
+    XCTAssertEqual(session.target, "en")
+    XCTAssertEqual(session.result?.outputReading, "/həˈloʊ/")
+    session.input = "new"
+    XCTAssertNil(session.result)
+  }
+}
+
+extension NotchTests {
+  func testNotchTranslationRetriesWithoutReadings() async throws {
+    var requests = [URLRequest]()
+    let result = try await SpokenTranslation.resolve(input: "hello. im huy", source: "en", target: "vi") {
+      requests.append($0)
+      if requests.count == 1 { return Data("[]".utf8) }
+      return Data(#"[[["Xin chào. ","hello. "],["tôi huy","im huy"]],null,"en"]"#.utf8)
+    }
+    XCTAssertEqual(result.text, "Xin chào. tôi huy")
+    XCTAssertEqual(requests.map { $0.url?.host }, ["translate.googleapis.com", "translate.google.com"])
+    XCTAssertFalse(requests.last?.url?.absoluteString.contains("dt=rm") ?? true)
+  }
+}
+
+extension NotchTests {
+  @MainActor func testTranslationReturnAndShiftReturn() throws {
+    let model = Notch()
+    model.expanded = true
+    model.tab = .translate
+    let panel = NotchPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 120),
+                           styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+    panel.model = model
+    let editor = NSTextView(frame: panel.contentView!.bounds)
+    editor.string = "hello"
+    editor.setSelectedRange(NSRange(location: 5, length: 0))
+    panel.contentView = editor
+    XCTAssertTrue(panel.makeFirstResponder(editor))
+    func press(_ flags: NSEvent.ModifierFlags) throws {
+      let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
+        modifierFlags: flags, timestamp: 0, windowNumber: panel.windowNumber, context: nil,
+        characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+      panel.sendEvent(event)
+    }
+    try press(.shift)
+    XCTAssertEqual(editor.string, "hello\n")
+    XCTAssertNil(model.translator.task)
+    try press([])
+    defer { model.translator.reset() }
+    XCTAssertEqual(model.translator.input, "hello\n")
+    XCTAssertNotNil(model.translator.task)
+    XCTAssertEqual(editor.string, "hello\n")
+  }
+}
+
+private final class TranslationLimitStub: URLProtocol {
+  static let requests = NSLock()
+  nonisolated(unsafe) static var count = 0
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func startLoading() {
+    Self.requests.withLock { Self.count += 1 }
+    let response = HTTPURLResponse(url: request.url!, statusCode: 429, httpVersion: nil,
+                                   headerFields: ["Retry-After": "120"])!
+    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    client?.urlProtocolDidFinishLoading(self)
+  }
+  override func stopLoading() {}
+}
+
+extension NotchTests {
+  func testTranslation429StopsRetryAndNextRequest() async throws {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [TranslationLimitStub.self]
+    let network = TranslationNetwork(session: URLSession(configuration: config))
+    TranslationLimitStub.requests.withLock { TranslationLimitStub.count = 0 }
+    for _ in 0..<2 {
+      do {
+        _ = try await SpokenTranslation.resolve(input: "hello", source: "auto", target: "vi") {
+          try await network.load($0)
+        }
+        XCTFail("Expected rate limit")
+      } catch is TranslationNetwork.RateLimited {}
+    }
+    XCTAssertEqual(TranslationLimitStub.requests.withLock { TranslationLimitStub.count }, 1)
+    let now = Date(timeIntervalSince1970: 0)
+    XCTAssertEqual(TranslationNetwork.retryDate("120", now: now).timeIntervalSince(now), 120)
+    XCTAssertEqual(TranslationNetwork.retryDate("Thu, 01 Jan 1970 00:03:00 GMT", now: now).timeIntervalSince(now), 180)
+    XCTAssertEqual(TranslationNetwork.retryDate(nil, now: now).timeIntervalSince(now), 60)
+  }
+
+  func testShortTranslationLanguageDetection() {
+    XCTAssertEqual(SpokenTranslation.detect("hello"), "en")
+    XCTAssertEqual(SpokenTranslation.detect("hello. im huy"), "en")
+    XCTAssertEqual(SpokenTranslation.detect("Xin chào"), "vi")
+    XCTAssertEqual(SpokenTranslation.detect("hola"), "es")
+    XCTAssertEqual(SpokenTranslation.detect("bonjour"), "fr")
+  }
+
+  @MainActor func testInstalledEnglishVietnameseTranslation() async throws {
+    guard let result = try await SpokenTranslation.local(input: "hello", source: "auto", target: "vi")
+    else { throw XCTSkip("Requires installed English and Vietnamese translation packs") }
+    XCTAssertEqual(result.language, "en")
+    XCTAssertTrue(result.text.lowercased().contains("chào"), result.text)
+    XCTAssertNotNil(result.inputReading)
+
+    let model = Notch()
+    model.tab = .translate
+    model.expanded = true
+    model.translator.target = "vi"
+    let panel = NotchPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 120),
+                           styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+    panel.model = model
+    let editor = NSTextView(frame: panel.contentView!.bounds)
+    panel.contentView = editor
+    XCTAssertTrue(panel.makeFirstResponder(editor))
+    for input in ["hello", "hello. im huy"] {
+      editor.string = input
+      let enter = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
+        modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber, context: nil,
+        characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+      panel.sendEvent(enter)
+      let task = try XCTUnwrap(model.translator.task)
+      await task.value
+      XCTAssertNil(model.translator.failure)
+      let translated = try XCTUnwrap(model.translator.result)
+      XCTAssertEqual(translated.language, "en")
+      XCTAssertTrue(translated.text.lowercased().contains("chào"), translated.text)
+    }
+  }
+}
+
+extension NotchTests {
+  func testCardCometsStayOppositeThroughRoundedCorners() {
+    let size = CGSize(width: 175, height: 143)
+    let orbit = CardOrbit(size: size)
+    var last = orbit.point(-1)
+    for i in -1000...4000 {
+      let phase = Double(i) / 1000
+      let p = orbit.point(phase)
+      let opposite = orbit.point(phase + 2)
+      XCTAssertEqual(p.x + opposite.x, size.width, accuracy: 0.001)
+      XCTAssertEqual(p.y + opposite.y, size.height, accuracy: 0.001)
+      XCTAssertLessThan(hypot(p.x - last.x, p.y - last.y), 0.18)
+      XCTAssertEqual(hypot(max(0, abs(p.x - 87.5) - 73.5), max(0, abs(p.y - 71.5) - 57.5)), 12.5, accuracy: 0.001)
+      last = p
+    }
+  }
+}
+
+extension NotchTests {
+  func testExternalPlayersAndSourceSelection() throws {
+    let paused = try XCTUnwrap(MediaState(app: .youtubeMusic, data: Data(
+      #"{"title":"Demo","artist":"Example","songDuration":90,"elapsedSeconds":102,"isPaused":true}"#.utf8)))
+    let playing = try XCTUnwrap(MediaState(app: .vivaldi, data: Data(
+      #"{"title":"Clip","service":"YouTube","videoId":"abc01234567","isPaused":false}"#.utf8)))
+    XCTAssertEqual(paused.position, 90)
+    XCTAssertFalse(paused.playing)
+    XCTAssertEqual(playing.service, "YouTube")
+    XCTAssertEqual(playing.duration, 0)
+    XCTAssertEqual(Media.preferred([paused, playing], current: .youtubeMusic), playing)
+    XCTAssertEqual(Media.preferred([paused], current: nil), paused)
+    XCTAssertNil(MediaState(app: .youtubeMusic, data: Data("{}".utf8)))
+    XCTAssertNil(Media.Action.shuffle.script(for: .vlc))
+    XCTAssertTrue(Media.Action.toggle.script(for: .vlc)?.contains("org.videolan.vlc") == true)
+    XCTAssertTrue(Media.Action.seek(40).script(for: .vlc)?.contains("set current time to 40") == true)
+    XCTAssertNil(Media.Action.seek(.infinity).script(for: .vlc))
+    XCTAssertNil(DesktopMusic.endpoint(.seek(.nan)))
+    XCTAssertEqual(DesktopMusic.endpoint(.seek(45))?.1, 45)
+    XCTAssertEqual(DesktopMusic.endpoint(.toggle)?.0, "toggle-play")
+    XCTAssertFalse(playing.app.supportsLyrics)
+    XCTAssertFalse(paused.app.supportsLyrics)
+  }
+
+  func testBrowserPlaybackTargetsAndCommands() throws {
+    XCTAssertNil(BrowserMedia.script(.music))
+    XCTAssertNil(BrowserMedia.javascript(action: .next, videoID: "invalid'ID!"))
+    XCTAssertNil(BrowserMedia.javascript(action: .toggle))
+    XCTAssertNil(BrowserMedia.javascript(action: .seek(-1), videoID: "abc01234567"))
+    for app in MediaApp.allCases where app.browser {
+      let script = try XCTUnwrap(BrowserMedia.script(app, action: .toggle, videoID: "abc01234567"))
+      XCTAssertTrue(script.contains(app.bundleID))
+      XCTAssertTrue(script.contains("https://music.youtube.com/watch?"))
+      XCTAssertTrue(script.contains("https://www.youtube.com/watch?"))
+      XCTAssertTrue(script.contains("id !== 'abc01234567'"))
+      XCTAssertTrue(script.contains(app == .safari ? "do JavaScript" : "execute playerTab javascript"))
+    }
   }
 }

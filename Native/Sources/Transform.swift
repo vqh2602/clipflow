@@ -5,7 +5,11 @@ enum Transform: String, CaseIterable {
   case titleCase, md5Hash, calculate, uppercase, lowercase, prettyJSON, minifyJSON, encodeBase64,
     decodeBase64, encodeURL,
     decodeURL, cleanLink, sortLines, uniqueLines, unixTime
+  case cleanSpaces, cleanSheet, cellsToList, removeBlankLines, singleLine, commaList,
+    splitList, restoreList, stripBullets
   static let menuGroups: [[Self]] = [
+    [.cleanSpaces, .cleanSheet, .cellsToList, .removeBlankLines],
+    [.singleLine, .commaList, .splitList, .restoreList, .stripBullets],
     [.prettyJSON, .minifyJSON],
     [.encodeBase64, .decodeBase64, .encodeURL, .decodeURL],
     [.uppercase, .lowercase, .titleCase],
@@ -15,6 +19,9 @@ enum Transform: String, CaseIterable {
   func apply(_ text: String) -> String? {
     let data = Data(text.utf8)
     switch self {
+    case .cleanSpaces, .cleanSheet, .cellsToList, .removeBlankLines, .singleLine,
+         .commaList, .splitList, .restoreList, .stripBullets:
+      return formatText(text)
     case .calculate: return Calculator.evaluate(text)
     case .titleCase:
       return text.replacing(#/\p{L}[\p{L}\p{M}\p{N}]*/#) { match in
@@ -52,6 +59,78 @@ enum Transform: String, CaseIterable {
       return ClipboardTimestamp.format(text)
     }
   }
+  private func formatText(_ input: String) -> String? {
+    let text = input.replacingOccurrences(of: "\r\n", with: "\n")
+      .replacingOccurrences(of: "\r", with: "\n")
+      .replacingOccurrences(of: "\u{200B}", with: "")
+      .replacingOccurrences(of: "\u{FEFF}", with: "")
+    func tidy(_ value: String) -> String {
+      value.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+    let lines = text.components(separatedBy: "\n")
+    switch self {
+    case .cleanSpaces:
+      return lines.map(tidy).joined(separator: "\n")
+    case .removeBlankLines:
+      return lines.filter { !$0.allSatisfy(\.isWhitespace) }.joined(separator: "\n")
+    case .singleLine:
+      return tidy(text)
+    case .commaList, .cellsToList, .cleanSheet:
+      // Keep empty columns in TSV. Quoted cells may contain tabs, line breaks and escaped quotes.
+      var rows = [[String]](), row = [String](), cell = ""
+      let spreadsheet = text.contains("\t")
+      var quoted = false
+      func finishCell() {
+        row.append(tidy(cell))
+        cell = ""
+      }
+      func finishRow() {
+        finishCell()
+        if row.contains(where: { !$0.isEmpty }) { rows.append(row) }
+        row = []
+      }
+      var i = text.startIndex
+      while i < text.endIndex {
+        let ch = text[i]
+        text.formIndex(after: &i)
+        if ch == "\"", quoted {
+          if i < text.endIndex, text[i] == "\"" {
+            cell.append(ch)
+            text.formIndex(after: &i)
+          } else { quoted = false }
+        } else if ch == "\"", cell.isEmpty, spreadsheet {
+          quoted = true
+        } else if !quoted && ch == "\t" { finishCell() }
+        else if !quoted && ch == "\n" { finishRow() }
+        else { cell.append(ch) }
+      }
+      guard !quoted else { return nil }
+      finishRow()
+      if self == .cleanSheet {
+        return rows.map { row in
+          row.map { value in
+            value.contains("\"") ? "\"" + value.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : value
+          }.joined(separator: "\t")
+        }.joined(separator: "\n")
+      }
+      return rows.joined().filter { !$0.isEmpty }.joined(separator: self == .commaList ? ", " : "\n")
+    case .splitList:
+      return text.components(separatedBy: CharacterSet(charactersIn: ",;|\t\n，；"))
+        .map(tidy).filter { !$0.isEmpty }.joined(separator: "\n")
+    case .restoreList:
+      return lines.map { line in
+        tidy(line).replacingOccurrences(
+          of: #" +(?=[•●▪◦‣]|(?:[-*–]|\d{1,3}[.)]) +)"#, with: "\n", options: .regularExpression)
+      }.joined(separator: "\n")
+    case .stripBullets:
+      return lines.map { line in
+        line.replacingOccurrences(of: #"^\h*(?:[•●▪◦‣]\h*|(?:[-*–]|\d{1,3}[.)])\h+)"#,
+                                  with: "", options: .regularExpression)
+      }.joined(separator: "\n")
+    default: return nil
+    }
+  }
+
   private static let trackingParameters: Set<String> = [
     "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id",
     "utm_name", "gclid", "dclid", "fbclid", "msclkid", "mc_cid", "mc_eid", "igshid", "ref",

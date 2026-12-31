@@ -53,6 +53,32 @@ final class PreviewTests: XCTestCase {
         .imageUrl)
     XCTAssertEqual(Clip.classify("www.example.com/path"), "url")
   }
+  @MainActor func testPreviewAddressAndRoundFilter() throws {
+    let path = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .deletingLastPathComponent().appending(path: "Assets.xcassets/AppIcon.appiconset/app_icon_256.png")
+    let data = try Data(contentsOf: path)
+    let picture = try XCTUnwrap(NetworkPicture(data))
+    let address = "https://example.com/design.png"
+    let image = Clip(content: address, kind: "image", image: data)
+    XCTAssertEqual(image.previewAddress?.absoluteString, address)
+    XCTAssertNil(image.linkURL)
+    XCTAssertNil(Clip(content: "Image", kind: "image", image: data).previewAddress)
+    let link = Clip(content: address, kind: "url")
+    XCTAssertEqual(link.previewAddress, link.linkURL)
+    let filter = NSHostingView(rootView: FilterMenu(types: .constant(["url"]), compact: true))
+    XCTAssertEqual(filter.fittingSize, CGSize(width: 36, height: 36))
+    let view = LinkThumbnail(item: link, terms: []).content(picture: picture)
+      .frame(width: 266, height: 107).background(Color.black).environment(\.colorScheme, .dark)
+    let renderer = ImageRenderer(content: view)
+    renderer.scale = 2
+    let snapshot = try XCTUnwrap(renderer.nsImage)
+    XCTAssertEqual(snapshot.size, CGSize(width: 266, height: 107))
+    let attachment = XCTAttachment(image: snapshot)
+    attachment.name = "Image with original address"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+  }
+
   func testMetadataAndSearch() throws {
     var item = Clip(
       content: page.absoluteString, kind: "url", metadataJSON: #"{"ocrText":"preserved"}"#)
@@ -224,7 +250,9 @@ extension PreviewTests {
     let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
     view.cacheDisplay(in: view.bounds, to: rep)
     let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
-    add(XCTAttachment(data: png, uniformTypeIdentifier: "public.png"))
+    let capture = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+    capture.lifetime = .keepAlways
+    add(capture)
     XCTAssertEqual(view.bounds.width, 900)
     XCTAssertEqual(view.bounds.height, 550)
   }
@@ -273,7 +301,7 @@ extension PreviewTests {
   func testRecognitionFallback() async throws {
     let result = try await TextRecognition.firstResult(delay: .milliseconds(10)) { fast in
       if fast { return "quick" }
-      Thread.sleep(forTimeInterval: 0.25)
+      try await Task.sleep(for: .milliseconds(250))
       return "accurate"
     }
     XCTAssertEqual(result, "quick")
@@ -434,5 +462,35 @@ extension PreviewTests {
     XCTAssertEqual(clip.kind, "file")
     XCTAssertEqual(clip.fileURLs.map(\.path), [path])
     XCTAssertNil(clip.image)
+  }
+}
+
+extension PreviewTests {
+  @MainActor func testHistoryRangeSelectionAndPaste() throws {
+    let clips = ["a", "b", "c", "d"].map { Clip(content: $0, kind: "text") }
+    let ids = clips.map(\.id)
+    var selection = HistorySelection()
+    selection.choose(ids[3], modifiers: [], visible: clips, current: nil)
+    selection.choose(ids[1], modifiers: .shift, visible: clips, current: ids[3])
+    XCTAssertEqual(selection.ids, Set(ids[1...3]))
+    selection.choose(ids[2], modifiers: .command, visible: clips, current: ids[1])
+    selection.choose(ids[0], modifiers: .command, visible: clips, current: ids[1])
+    XCTAssertEqual(selection.ids, [ids[0], ids[1], ids[3]])
+    let board = NSPasteboard.withUniqueName()
+    let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    defer {
+      board.releaseGlobally()
+      try? FileManager.default.removeItem(at: root)
+    }
+    let store = Store(storage: Storage(directory: root), board: board)
+    XCTAssertTrue(store.transferSelection(clips.filter { selection.ids.contains($0.id) }, paste: true))
+    XCTAssertEqual(board.string(forType: .string), "a\nb\nd")
+    XCTAssertTrue(store.transferSelection([
+      Clip(content: "/tmp/a", kind: "file"), Clip(content: "/tmp/b", kind: "file"),
+    ], paste: false))
+    XCTAssertEqual(board.pasteboardItems?.compactMap { $0.string(forType: .fileURL) },
+                   ["file:///tmp/a", "file:///tmp/b"])
+    selection.choose(ids[1], modifiers: [], visible: clips, current: ids[3])
+    XCTAssertEqual(selection.ids, [ids[1]])
   }
 }
