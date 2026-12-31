@@ -99,7 +99,7 @@ struct MainView: View {
     let request = QuickSearchRequest(
       revision: store.historyRevision, filter: store.quickFilter, query: store.query)
     let visible = store.historyResults(for: request, search: historyMatches)
-    let colors = ClipboardColors(scheme: colorScheme)
+    let colors = ClipboardColors(scheme: colorScheme, onGlass: glass.liquid)
     let accent = Palette.color(accentKey)
     let searchingHistory = !request.query.isEmpty && !historyMatches.contains(request)
     let detail = store.selected.flatMap { store.historyItem($0) }.flatMap { clip in
@@ -155,7 +155,7 @@ struct MainView: View {
                     Actions(store: store, item: item)
                   }
                 }
-                .draggable(ClipboardDrag.payload(for: item))
+                .clipboardDrag(item)
                 .id(item.id)
             }
           }
@@ -204,7 +204,6 @@ struct MainView: View {
           }
         }
         .scrollContentBackground(.hidden)
-        .background { GlassPane(fallback: colors.panel).ignoresSafeArea() }
         .navigationSplitViewColumnWidth(min: 270, ideal: 360)
         .overlay {
           if searchingHistory {
@@ -236,7 +235,7 @@ struct MainView: View {
                            || HistorySearch(request.query).hasFilters)
             }.padding(.horizontal, 12).padding(.vertical, 9)
             Divider().overlay(colors.border)
-          }.background(colors.panel.opacity(glass.enabled ? 0.24 : 1))
+          }.background(colors.panel.opacity(glass.searchOpacity))
         }
         .onChange(of: store.focusSearch) { _, _ in
           if !store.showVault { searching = true }
@@ -253,6 +252,8 @@ struct MainView: View {
       guard !Task.isCancelled else { return }
       historyMatches.remember(items, for: request)
     }
+    .toolbarBackground(glass.enabled || glass.scene != .none ? .hidden : .automatic, for: .windowToolbar)
+    .background { WindowScenery().ignoresSafeArea() }
     .background(MainWindowReader(store: store, translucent: glass.enabled))
     .sheet(item: $store.itemRequest) { request in
       ItemSheet(store: store, request: request).modifier(Appearance())
@@ -368,10 +369,13 @@ struct Detail: View {
 
   var body: some View {
     VStack(spacing: 0) {
+      // Keep actions outside the scroll view so all clip types have the same top edge.
+      detailHeader.padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 14)
       if scrollsDetail {
-        ScrollView { clipDetail.padding(20) }
+        ScrollView { clipDetail.padding(.horizontal, 20).padding(.bottom, 20) }
+          .scrollContentBackground(.hidden)
       } else {
-        clipDetail.padding(20)
+        clipDetail.padding(.horizontal, 20).padding(.bottom, 20)
       }
       Divider()
       VStack(alignment: .leading, spacing: 6) {
@@ -414,35 +418,38 @@ struct Detail: View {
     }
   }
 
+  private var detailHeader: some View {
+    HStack(spacing: 6) {
+      ViewThatFits(in: .horizontal) {
+        Label(item.typeLabel, systemImage: Clip.symbol(item.kind)).fixedSize()
+        Image(systemName: Clip.symbol(item.kind)).help(item.typeLabel)
+      }.font(.headline)
+      Spacer(minLength: 0)
+      Button { store.copy(item) } label: {
+        ViewThatFits(in: .horizontal) {
+          Text("Copy").fixedSize()
+          Image(systemName: "doc.on.doc")
+        }
+      }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+        .help("Copy").accessibilityLabel(Text("Copy"))
+      HStack(spacing: 2) {
+        detailTools.buttonStyle(ClipboardToolStyle())
+        Menu {
+          Actions(store: store, item: item)
+        } label: {
+          Label("clipboard_actions", systemImage: "ellipsis.circle")
+        }
+        .labelStyle(.iconOnly).fixedSize().help("clipboard_actions")
+          .menuStyle(.borderlessButton).menuIndicator(.hidden)
+          .frame(width: 27, height: 28)
+      }.padding(.horizontal, 5).padding(.vertical, 2)
+        .background { GlassControl() }
+        .fixedSize()
+    }
+  }
+
   private var clipDetail: some View {
     VStack(alignment: .leading, spacing: 14) {
-      HStack(spacing: 6) {
-        ViewThatFits(in: .horizontal) {
-          Label(item.typeLabel, systemImage: Clip.symbol(item.kind)).fixedSize()
-          Image(systemName: Clip.symbol(item.kind)).help(item.typeLabel)
-        }.font(.headline)
-        Spacer(minLength: 0)
-        Button { store.copy(item) } label: {
-          ViewThatFits(in: .horizontal) {
-            Text("Copy").fixedSize()
-            Image(systemName: "doc.on.doc")
-          }
-        }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-          .help("Copy").accessibilityLabel(Text("Copy"))
-        HStack(spacing: 2) {
-          detailTools.buttonStyle(ClipboardToolStyle())
-          Menu {
-            Actions(store: store, item: item)
-          } label: {
-            Label("clipboard_actions", systemImage: "ellipsis.circle")
-          }
-          .labelStyle(.iconOnly).fixedSize().help("clipboard_actions")
-            .menuStyle(.borderlessButton).menuIndicator(.hidden)
-            .frame(width: 27, height: 28)
-        }.padding(.horizontal, 5).padding(.vertical, 2)
-          .background { GlassControl() }
-          .fixedSize()
-      }
       if let data = item.image, let image = NSImage(data: data) {
         Button {
           previewImage = true
@@ -467,7 +474,7 @@ struct Detail: View {
           ScrollView {
             Text(text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
           }.frame(maxHeight: 80).padding(6).background(
-            .background, in: RoundedRectangle(cornerRadius: 8))
+            .background.opacity(glass.insetOpacity), in: RoundedRectangle(cornerRadius: 8))
         }
       } else {
         if let link = item.linkURL {
@@ -487,7 +494,7 @@ struct Detail: View {
           .frame(minHeight: scrollsDetail ? 156 : 60,
                  maxHeight: scrollsDetail ? 240 : .infinity)
           .padding(8)
-          .background(.background, in: RoundedRectangle(cornerRadius: 10))
+          .background(.background.opacity(glass.insetOpacity), in: RoundedRectangle(cornerRadius: 10))
           .overlay {
             RoundedRectangle(cornerRadius: 10)
               .strokeBorder(ClipboardColors(scheme: colorScheme).border)
@@ -710,7 +717,7 @@ struct QuickView: View {
     let selectedID = items.indices.contains(index) ? items[index].id : nil
     let shortcutItems = items.prefix(9)
     let searchingHistory = !input.query.isEmpty && !matches.contains(input)
-    let colors = ClipboardColors(scheme: colorScheme)
+    let colors = ClipboardColors(scheme: colorScheme, onGlass: glass.liquid)
     let accent = Palette.accent(accentKey)
     let shape = RoundedRectangle(cornerRadius: glass.enabled ? 26 : 20, style: .continuous)
     VStack(spacing: 0) {
@@ -773,7 +780,10 @@ struct QuickView: View {
         }
       }
     }.frame(maxWidth: .infinity, maxHeight: .infinity)
-      .background { GlassPane(radius: glass.enabled ? 26 : 20, fallback: colors.panel) }
+      .background {
+        WindowScenery(radius: glass.enabled ? 26 : 20)
+        if !glass.enabled && glass.scene == .none { colors.panel }
+      }
       .clipShape(shape)
       .overlay {
         shape.strokeBorder(glass.enabled ? AnyShapeStyle(glass.edge) : AnyShapeStyle(colors.border),
@@ -804,6 +814,7 @@ struct QuickView: View {
         }
       }
       .offset(y: presented || glass.motion == .off ? 0 : 8)
+      .waterBounce(presented, enabled: glass.motion == .spring, amount: 0.024, anchor: .bottom)
       .padding(2)
       .onChange(of: filter) { _, value in
         index = 0

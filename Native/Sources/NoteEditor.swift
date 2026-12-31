@@ -60,6 +60,7 @@ import SwiftUI
 }
 
 struct NoteTextArea: View {
+  @Environment(\.clipboardGlass) private var glass
   @Binding var text: String
   var autofocus = false
   @Environment(\.colorScheme) private var scheme
@@ -76,7 +77,7 @@ struct NoteTextArea: View {
       .focused($focused)
       .onAppear { if autofocus { focused = true } }
       .padding(6)
-      .background(colors.card, in: shape)
+      .background(colors.card.opacity(glass.insetOpacity), in: shape)
       .overlay { shape.strokeBorder(colors.border).allowsHitTesting(false) }
       .overlay(alignment: .topLeading) {
         if text.isEmpty {

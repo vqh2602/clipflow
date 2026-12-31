@@ -137,6 +137,7 @@ actor LinkArtworkCache {
 }
 
 struct PreviewAddress: View {
+  @Environment(\.clipboardGlass) private var glass
   let item: Clip
   var terms: [String] = []
   var compact = false
@@ -147,7 +148,7 @@ struct PreviewAddress: View {
       let address = item.content.trimmingCharacters(in: .whitespacesAndNewlines)
       Text(ClipboardSearchHighlight.text(address, terms: terms, scheme: scheme))
         .font(.system(size: compact ? 11 : 13))
-        .foregroundStyle(ClipboardColors(scheme: scheme).link)
+        .foregroundStyle(ClipboardColors(scheme: scheme, onGlass: glass.liquid).link)
         .lineLimit(1).truncationMode(.middle)
         .frame(maxWidth: .infinity, alignment: .leading)
         .help(Text(verbatim: address))
@@ -156,6 +157,7 @@ struct PreviewAddress: View {
 }
 
 struct LinkThumbnail: View {
+  @Environment(\.clipboardGlass) private var glass
   let item: Clip
   let terms: [String]
   var compact = false
@@ -187,7 +189,7 @@ struct LinkThumbnail: View {
         }
         Text(ClipboardSearchHighlight.text(item.content, terms: terms, scheme: scheme))
           .font(.system(size: compact ? 12 : 13))
-          .foregroundStyle(ClipboardColors(scheme: scheme).link)
+          .foregroundStyle(ClipboardColors(scheme: scheme, onGlass: glass.liquid).link)
           .lineLimit(compact ? 3 : 6).multilineTextAlignment(.leading).layoutPriority(1)
       }
     }
@@ -196,6 +198,7 @@ struct LinkThumbnail: View {
 }
 
 struct WebCard: View {
+  @Environment(\.clipboardGlass) private var glass
   @ObservedObject var store: Store
   let item: Clip
   let url: URL
@@ -266,7 +269,7 @@ struct WebCard: View {
               ? "preview_online" : "reload_preview"))
         }
       }
-    }.padding(9).background(.background, in: RoundedRectangle(cornerRadius: 12))
+    }.padding(9).background(.background.opacity(glass.insetOpacity), in: RoundedRectangle(cornerRadius: 12))
       .sheet(isPresented: $viewingImage) {
         if let cover { RemoteImagePreview(picture: cover) { store.copy(item) } }
       }

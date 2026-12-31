@@ -16,6 +16,7 @@ struct ContentEntrance: ViewModifier {
     content
       .opacity(visible || reduceMotion || glass.motion == .off ? 1 : 0)
       .offset(y: visible || reduceMotion || glass.motion == .off ? 0 : 6)
+      .waterBounce(visible, enabled: glass.motion == .spring, amount: 0.042)
       .onAppear {
         withAnimation(reduceMotion ? nil : glass.animation) { visible = true }
       }
@@ -136,12 +137,18 @@ enum Palette {
 struct ClipboardColors {
   let scheme: ColorScheme
 
+  var onGlass = false
+
   var panel: Color { adaptive(light: 0xF6F6F9, dark: 0x16171D) }
   var card: Color { adaptive(light: 0xFFFFFF, dark: 0x1E1F26) }
   var border: Color { adaptive(light: 0xE5E5EA, dark: 0x2C2D35) }
   var text: Color { adaptive(light: 0x18212F, dark: 0xF1F3F8) }
-  var secondaryText: Color { adaptive(light: 0x505968, dark: 0xB8BDCB) }
-  var link: Color { adaptive(light: 0x004DAA, dark: 0x8EBEFF) }
+  var secondaryText: Color {
+    onGlass ? adaptive(light: 0x303948, dark: 0xDBE0EE) : adaptive(light: 0x505968, dark: 0xB8BDCB)
+  }
+  var link: Color {
+    onGlass ? adaptive(light: 0x003673, dark: 0xC3E2FF) : adaptive(light: 0x004DAA, dark: 0x8EBEFF)
+  }
 
   private func adaptive(light: Int, dark: Int) -> Color {
     Palette.color(rgb: scheme == .dark ? dark : light)
@@ -264,6 +271,81 @@ struct LanguagePicker: View {
     }
   }
 }
+struct AccentPalettePicker: View {
+  @Binding var accent: String
+  @State private var expanded = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  private var accentName: String {
+    accent.replacingOccurrences(of: "_", with: " ").capitalized
+  }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      Button {
+        expanded.toggle()
+      } label: {
+        HStack(spacing: 8) {
+          Image(systemName: "chevron.right")
+            .font(.caption.bold()).foregroundStyle(.secondary)
+            .rotationEffect(.degrees(expanded ? 90 : 0))
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: expanded)
+          Text("accent_color").fixedSize(horizontal: false, vertical: true)
+          Spacer(minLength: 0)
+          Circle().fill(Palette.color(accent)).frame(width: 16, height: 16)
+          Text(verbatim: accentName).foregroundStyle(.secondary)
+            .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, minHeight: 32)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(Text("accent_color"))
+      .accessibilityValue(Text(verbatim: accentName))
+      .accessibilityHint(Text(expanded ? "palette_collapse" : "palette_expand"))
+
+      if expanded {
+        VStack(spacing: 9) {
+          ForEach(Palette.groups, id: \.title) { group in
+            HStack(alignment: .top, spacing: 10) {
+              Text(LocalizedStringKey(group.title))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minWidth: 88, minHeight: 25, alignment: .leading)
+              Spacer(minLength: 0)
+              LazyVGrid(columns: [GridItem(.adaptive(minimum: 25), spacing: 7)], spacing: 7) {
+                ForEach(group.swatches, id: \.0) { key, rgb in
+                  swatch(key, rgb: rgb)
+                }
+              }.frame(maxWidth: 281)
+            }
+          }
+        }
+        .padding(.top, 6).padding(.bottom, 10)
+        .fixedSize(horizontal: false, vertical: true)
+      }
+    }
+  }
+
+  private func swatch(_ key: String, rgb: Int) -> some View {
+    let selected = key == accent
+    let color = Palette.color(rgb: rgb)
+    let name = key.replacingOccurrences(of: "_", with: " ").capitalized
+    let hex = String(format: "#%06X", rgb)
+    return Button { accent = key } label: {
+      ZStack {
+        Circle().fill(color).frame(width: 20, height: 20)
+        if selected {
+          Circle().strokeBorder(color, lineWidth: 1.5)
+          Image(systemName: "checkmark").font(.caption.bold())
+            .foregroundStyle(Palette.foreground(on: rgb))
+        }
+      }.frame(width: 25, height: 25).contentShape(Circle())
+    }.buttonStyle(.plain).help(Text(verbatim: "\(name) · \(hex)"))
+      .accessibilityLabel(Text(verbatim: name))
+      .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+}
+
 struct AppearanceSettings: View {
   @AppStorage("themeMode") var theme = "system"
   @AppStorage("accentColor") var accent = "indigo"
@@ -284,25 +366,6 @@ struct AppearanceSettings: View {
   @AppStorage("soundEnabled") var sound = true
   @AppStorage("showInDock") var dock = true
   @AppStorage("runInTray") var tray = true
-  private func swatch(_ key: String, rgb: Int) -> some View {
-    let selected = key == accent
-    let color = Palette.color(rgb: rgb)
-    let name = key.replacingOccurrences(of: "_", with: " ").capitalized
-    let hex = String(format: "#%06X", rgb)
-    return Button { accent = key } label: {
-      ZStack {
-        Circle().fill(color).frame(width: 20, height: 20)
-        if selected {
-          Circle().strokeBorder(color, lineWidth: 1.5)
-          Image(systemName: "checkmark").font(.caption.bold())
-            .foregroundStyle(Palette.foreground(on: rgb))
-        }
-      }.frame(width: 25, height: 25).contentShape(Circle())
-    }.buttonStyle(.plain).help(Text(verbatim: "\(name) · \(hex)"))
-      .accessibilityLabel(Text(verbatim: name))
-      .accessibilityAddTraits(selected ? .isSelected : [])
-  }
-
   var body: some View {
     Section("appearance_and_theme") {
       LanguagePicker()
@@ -311,26 +374,9 @@ struct AppearanceSettings: View {
         Text("theme_light").tag("light")
         Text("theme_dark").tag("dark")
       }.pickerStyle(.segmented)
-      DisclosureGroup {
-        ForEach(Palette.groups, id: \.title) { group in
-          LabeledContent(LocalizedStringKey(group.title)) {
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(25), spacing: 7), count: 9), spacing: 7) {
-              ForEach(group.swatches, id: \.0) { key, rgb in
-                swatch(key, rgb: rgb)
-              }
-            }.frame(width: 281)
-          }
-        }
-      } label: {
-        HStack {
-          Text("accent_color")
-          Spacer()
-          Circle().fill(Palette.color(accent)).frame(width: 16, height: 16)
-          Text(verbatim: accent.replacingOccurrences(of: "_", with: " ").capitalized)
-            .foregroundStyle(.secondary).lineLimit(1)
-        }.contentShape(Rectangle())
-      }
+      AccentPalettePicker(accent: $accent)
     }
+    SceneSettings()
     GlassSettings()
     Section("Touch Notch") {
       Toggle("glass_liquid", isOn: $notchGlass)
@@ -457,6 +503,8 @@ struct GlassStyle: Equatable {
   var colored = false
   var accent = "indigo"
   var motion: Motion = .smooth
+  var scene: AmbientTheme = .none
+  var animateScene = true
 
   var enabled: Bool { mode != .classic && transparency > 0 }
   var liquid: Bool { enabled && mode == .liquid }
@@ -465,7 +513,7 @@ struct GlassStyle: Equatable {
     switch motion {
     case .off: nil
     case .smooth: .smooth(duration: 0.21)
-    case .spring: .spring(duration: 0.34, bounce: 0.18)
+    case .spring: .spring(duration: 0.54, bounce: 0.38)
     }
   }
 
@@ -473,12 +521,29 @@ struct GlassStyle: Equatable {
     var value = self
     value.transparency = min(1, max(0, transparency))
     value.intensity = min(2, max(0, intensity))
-    if reduceTransparency || increasedContrast { value.mode = .classic }
+    if reduceTransparency || increasedContrast { value.mode = .classic; value.scene = .none }
     if reduceMotion { value.motion = .off }
     return value
   }
 
-  var cardOpacity: Double { enabled ? 1 - transparency * 0.48 : 1 }
+  // Transparency controls the tint above the live blur, never the blur itself.
+  // Reading surfaces retain more backing than the surrounding window.
+  private func coverage(minimum: Double) -> Double {
+    enabled ? 1 - transparency * (1 - minimum) : 1
+  }
+
+  func cardOpacity(in scheme: ColorScheme) -> Double {
+    // Light wallpaper washes out small labels sooner in dark mode.
+    let minimum = scheme == .dark ? 0.69 : 0.62
+    return coverage(minimum: liquid ? minimum : 0.52)
+  }
+  var insetOpacity: Double { liquid ? coverage(minimum: 0.64) : 1 }
+  var searchOpacity: Double { enabled ? 0.24 : 1 }
+  func paneOpacity(reading: Bool) -> Double {
+    if liquid { return coverage(minimum: reading ? 0.38 : 0.23) }
+    return coverage(minimum: reading ? 0.66 : 0.34)
+  }
+
   var edge: LinearGradient {
     let strength = 0.22 + 0.13 * Double(intensity)
     return LinearGradient(colors: [.white.opacity(strength), .white.opacity(0.06),
@@ -498,6 +563,8 @@ extension EnvironmentValues {
 }
 
 struct GlassTheme: ViewModifier {
+  @AppStorage("ambientTheme") private var scene = AmbientTheme.none
+  @AppStorage("ambientAnimated") private var animateScene = true
   @AppStorage("glassMode") private var mode = GlassStyle.Mode.liquid
   @AppStorage("glassTransparency") private var amount = 72.0
   @AppStorage("glassIntensity") private var intensity = 1
@@ -510,7 +577,7 @@ struct GlassTheme: ViewModifier {
 
   func body(content: Content) -> some View {
     let style = GlassStyle(mode: mode, transparency: amount / 100, intensity: intensity,
-                           colored: colored, accent: accent, motion: motion)
+                           colored: colored, accent: accent, motion: motion, scene: scene, animateScene: animateScene)
       .resolved(reduceTransparency: solid, reduceMotion: still, increasedContrast: contrast == .increased)
     content.environment(\.clipboardGlass, style)
   }
@@ -540,31 +607,51 @@ private struct WindowBlur: NSViewRepresentable {
   }
 }
 
-struct GlassPane: View {
+// One canvas spans the entire window, including the split-view dividers.
+struct WindowScenery: View {
   @Environment(\.clipboardGlass) private var style
   @Environment(\.colorScheme) private var scheme
   var radius: CGFloat = 0
+  var body: some View {
+    if style.enabled || style.scene != .none {
+      ZStack {
+        if style.enabled { WindowBlur(style: style, radius: radius) }
+        else { ClipboardColors(scheme: scheme).panel }
+        AmbientBackdrop()
+        GlassPane()
+      }.allowsHitTesting(false)
+    }
+  }
+}
+
+struct GlassPane: View {
+  @Environment(\.clipboardGlass) private var style
+  @Environment(\.colorScheme) private var scheme
   var reading = false
-  var fallback: Color = .clear
 
   var body: some View {
-    if style.enabled {
+    if style.enabled || style.scene != .none {
       let strength = Double(style.intensity)
-      let opacity = style.transparency * (reading ? 0.34 : style.liquid ? 0.94 : 0.66)
-      ZStack {
-        WindowBlur(style: style, radius: radius)
-        ClipboardColors(scheme: scheme).panel.opacity(1 - opacity)
-        LinearGradient(colors: [style.tint.opacity(0.08 + strength * 0.04), .clear,
-                                style.tint.opacity(0.035)], startPoint: .topLeading, endPoint: .bottomTrailing)
-          .opacity(style.transparency)
-        if style.liquid {
-          LinearGradient(colors: [.white.opacity(0.055 + strength * 0.034), .clear, .clear],
-                         startPoint: .topLeading, endPoint: .bottomTrailing)
+      let base = style.scene == .none ? style.paneOpacity(reading: false)
+        : 0.19 + (style.enabled ? (1 - style.transparency) * 0.32 : 0)
+      let target = style.scene == .none ? style.paneOpacity(reading: true) : base + 0.36
+      let panel = ClipboardColors(scheme: scheme).panel
+      if reading {
+        // The root already paints the base wash, including under the toolbar.
+        panel.opacity(base < 1 ? (target - base) / (1 - base) : 0).allowsHitTesting(false)
+      } else {
+        ZStack {
+          panel.opacity(base)
+          LinearGradient(colors: [style.tint.opacity(0.05 + strength * 0.025), .clear,
+                                  style.tint.opacity(0.035)], startPoint: .topLeading, endPoint: .bottomTrailing)
             .opacity(style.transparency)
-        }
-      }.allowsHitTesting(false)
-    } else {
-      fallback
+          if style.liquid {
+            LinearGradient(colors: [.white.opacity(0.035 + strength * 0.018), .clear, .clear],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+              .opacity(style.transparency)
+          }
+        }.allowsHitTesting(false)
+      }
     }
   }
 }
@@ -618,6 +705,9 @@ private struct GlassSettings: View {
             Text(amount / 100, format: .percent.precision(.fractionLength(0)))
               .monospacedDigit().frame(width: 52, alignment: .trailing)
           }
+          if mode == .liquid {
+            Text("glass_clear_hint").font(.caption).foregroundStyle(.secondary)
+          }
           Picker("glass_intensity", selection: $intensity) {
             Text("glass_soft").tag(0)
             Text("glass_medium").tag(1)
@@ -634,6 +724,7 @@ private struct GlassSettings: View {
           Text(LocalizedStringKey("glass_" + value.rawValue)).tag(value)
         }
       }.pickerStyle(.segmented).disabled(still)
+        .waterBounce(motion == .spring, enabled: motion == .spring, amount: 0.035)
     }
   }
 }
@@ -646,6 +737,7 @@ struct ClipboardToolStyle: ButtonStyle {
       .background(.primary.opacity(configuration.isPressed ? 0.14 : 0), in: Capsule())
       .contentShape(Rectangle())
       .scaleEffect(configuration.isPressed && glass.motion != .off ? 0.92 : 1)
+      .waterBounce(!configuration.isPressed, enabled: glass.motion == .spring, amount: 0.15)
       .animation(glass.animation, value: configuration.isPressed)
   }
 }

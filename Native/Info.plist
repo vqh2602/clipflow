@@ -15,9 +15,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>3.0.4</string>
+	<string>3.0.5</string>
 	<key>CFBundleVersion</key>
-	<string>34</string>
+	<string>35</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>ClipFlow controls playback from Touch Notch.</string>
 	<key>NSBonjourServices</key>
@@ -26,5 +26,18 @@
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Find and pair nearby ClipFlow devices to sync clipboard items.</string>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>ClipFlow History Reference</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.clipflow.native.history-reference</string>
+		</dict>
+	</array>
 </dict>
 </plist>

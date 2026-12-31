@@ -26,6 +26,7 @@
 		48BB592E28558618DABDBB9F /* LoopbackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1717DD5D1F6300DD90EB13AC /* LoopbackTests.swift */; };
 		48FADE20009CFEE4116898E8 /* PreviewHTTP.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E16035818EF6A14916CD3B9 /* PreviewHTTP.swift */; };
 		49B767EAE3EEE3E8E1655303 /* FileCloud.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEE4E0485E003288F874A1FA /* FileCloud.swift */; };
+		49C8ED0FB30BB2C7AD80F370 /* AmbientTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8810CA2571F8B2F45FB7B28 /* AmbientTheme.swift */; };
 		4C15554E96867D885C6AE566 /* Appearance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45A7F82734996834F57FCDDF /* Appearance.swift */; };
 		4C9F38EB4B10BA610D585B30 /* Policy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 032568512988F052A15D2F58 /* Policy.swift */; };
 		5199C3816F6A9DDB0E6E49E7 /* TextRecognition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BB86E2218F039CA7704AC13 /* TextRecognition.swift */; };
@@ -72,6 +73,7 @@
 		C5BE6A0331E89224838FA604 /* SmartToolsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EAC12F04869EF38C01506B3 /* SmartToolsTests.swift */; };
 		C72BBEDC56C4806F53A99A5F /* ModelCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1715F480A69A4DBB9E07DDB /* ModelCatalog.swift */; };
 		C92EE05389C12381BB0E4E7E /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 538022C52E9765809C48DF15 /* Localizable.strings */; };
+		CDB7A5BF32A229E6FFC7F521 /* Wallpapers in Resources */ = {isa = PBXBuildFile; fileRef = C4CFAAEB3DC269CB10510AA5 /* Wallpapers */; };
 		D02B3F67AB115455AE2F6B8C /* LlamaRuntime in Frameworks */ = {isa = PBXBuildFile; productRef = C729DFF2654750FD86FFF400 /* LlamaRuntime */; };
 		D20B4F3F90FBA34994CE989A /* ArchiveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCDA64EEF5FBA86D9FA6A1B6 /* ArchiveTests.swift */; };
 		D616623E3C9E7F9BD49C951B /* NoteEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5B48EC6F44A6259B62DB980 /* NoteEditor.swift */; };
@@ -182,6 +184,7 @@
 		C08D4221C433FFAFC5731EF4 /* LANLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LANLink.swift; sourceTree = "<group>"; };
 		C10D187D7380E5B1D5EA5978 /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/Localizable.strings; sourceTree = "<group>"; };
 		C2D517507ADE738E2E79F1F1 /* CloudTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudTests.swift; sourceTree = "<group>"; };
+		C4CFAAEB3DC269CB10510AA5 /* Wallpapers */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Wallpapers; sourceTree = SOURCE_ROOT; };
 		CC8F0C19B2625718D6D03CA9 /* SharingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharingView.swift; sourceTree = "<group>"; };
 		CCAE7665CB3D4756194660FE /* HistoryUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryUITests.swift; sourceTree = "<group>"; };
 		CD7586CA33AF169AA3EC2C38 /* ImagePreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImagePreview.swift; sourceTree = "<group>"; };
@@ -190,6 +193,7 @@
 		D19B58910B1B345A5B2B9341 /* FileCloudTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileCloudTests.swift; sourceTree = "<group>"; };
 		D5EB1FAFD466C4B3D85F8658 /* ClipFlow.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ClipFlow.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		D60E07A1220E4449F884B4CC /* DeviceUnlock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceUnlock.swift; sourceTree = "<group>"; };
+		D8810CA2571F8B2F45FB7B28 /* AmbientTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AmbientTheme.swift; sourceTree = "<group>"; };
 		D8EF79ABB8DAD9A021C4CF62 /* FileCloudView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileCloudView.swift; sourceTree = "<group>"; };
 		D8F161ED3D27DAF4D573B393 /* HistoryUI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryUI.swift; sourceTree = "<group>"; };
 		DCDA64EEF5FBA86D9FA6A1B6 /* ArchiveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveTests.swift; sourceTree = "<group>"; };
@@ -261,6 +265,7 @@
 			isa = PBXGroup;
 			children = (
 				19A8FD4EBB3CD0F14B5B5BE0 /* Assets.xcassets */,
+				C4CFAAEB3DC269CB10510AA5 /* Wallpapers */,
 				A18893B424C04413B3BFB0B4 /* Packages */,
 				F5E3D7BF812C07865CEEDD7E /* Resources */,
 				BC546E6A4D4D95ADA02491CC /* Sources */,
@@ -285,6 +290,7 @@
 				DFC9C97809E9F45991ED2F2B /* AgentQuery.swift */,
 				1C382A2E9ECBF84C9DB4DFE1 /* AgentUI.swift */,
 				3B9F9B4D45985FAD3C939A96 /* AgentWords.swift */,
+				D8810CA2571F8B2F45FB7B28 /* AmbientTheme.swift */,
 				721BB22709761655FEDEE95C /* App.swift */,
 				45A7F82734996834F57FCDDF /* Appearance.swift */,
 				39817DD9E875DBEBC4875087 /* Archive.swift */,
@@ -448,6 +454,7 @@
 				C92EE05389C12381BB0E4E7E /* Localizable.strings in Resources */,
 				6C200AEB3B55EA87FC4B33CF /* PhoneMetadata.json in Resources */,
 				BBE056A0B611F4F60D35447D /* TrayIcon.png in Resources */,
+				CDB7A5BF32A229E6FFC7F521 /* Wallpapers in Resources */,
 				8EF3926E15897BFC47A85D06 /* llama-LICENSE.txt in Resources */,
 				44FCABA9DE8EF05A4015EE13 /* phone_numbers_parser-LICENSE.txt in Resources */,
 			);
@@ -473,6 +480,7 @@
 				E1D177CFA67365F34115E584 /* AgentQuery.swift in Sources */,
 				79CFE9D73DB426B5219E1765 /* AgentUI.swift in Sources */,
 				3F4689B79A0F22DB4B1057A8 /* AgentWords.swift in Sources */,
+				49C8ED0FB30BB2C7AD80F370 /* AmbientTheme.swift in Sources */,
 				6F9B55C8B4B6621294E55459 /* App.swift in Sources */,
 				4C15554E96867D885C6AE566 /* Appearance.swift in Sources */,
 				B2A414515F5DA5E41231EE35 /* Archive.swift in Sources */,

@@ -4,11 +4,42 @@ import CoreGraphics
 import SwiftUI
 
 enum MediaApp: String, CaseIterable, Identifiable, Sendable {
-  case spotify, music
+  case spotify, music, vlc, youtubeMusic, safari, chrome, vivaldi, edge, brave
 
   var id: Self { self }
-  var name: String { self == .spotify ? "Spotify" : "Apple Music" }
-  var bundleID: String { self == .spotify ? "com.spotify.client" : "com.apple.Music" }
+  var name: String {
+    switch self {
+    case .spotify: "Spotify"
+    case .music: "Apple Music"
+    case .vlc: "VLC"
+    case .youtubeMusic: "YouTube Music"
+    case .safari: "Safari"
+    case .chrome: "Chrome"
+    case .vivaldi: "Vivaldi"
+    case .edge: "Edge"
+    case .brave: "Brave"
+    }
+  }
+  var bundleID: String {
+    switch self {
+    case .spotify: "com.spotify.client"
+    case .music: "com.apple.Music"
+    case .vlc: "org.videolan.vlc"
+    case .youtubeMusic: "com.github.th-ch.youtube-music"
+    case .safari: "com.apple.Safari"
+    case .chrome: "com.google.Chrome"
+    case .vivaldi: "com.vivaldi.Vivaldi"
+    case .edge: "com.microsoft.edgemac"
+    case .brave: "com.brave.Browser"
+    }
+  }
+  var browser: Bool { [.safari, .chrome, .vivaldi, .edge, .brave].contains(self) }
+  var defaultEnabled: Bool { self == .music || self == .spotify }
+  var supportsLyrics: Bool { self == .music || self == .spotify }
+  var preference: String { "mediaSource." + rawValue }
+  var enabled: Bool {
+    UserDefaults.standard.object(forKey: preference) as? Bool ?? defaultEnabled
+  }
   var installedURL: URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) }
   var running: Bool {
     !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
@@ -29,6 +60,30 @@ struct MediaState: Equatable, Sendable {
   let playing: Bool
   let shuffle: Bool?
   let repeating: Bool?
+  var videoID: String? = nil
+  var service: String? = nil
+
+  init?(app: MediaApp, data: Data) {
+    struct Track: Decodable {
+      let title: String
+      let artist, album, videoId, service: String?
+      let songDuration, elapsedSeconds: Double?
+      let isPaused: Bool?
+    }
+    guard let song = try? JSONDecoder().decode(Track.self, from: data),
+      !song.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+    self.app = app
+    title = song.title
+    artist = song.artist ?? ""
+    album = song.album ?? ""
+    duration = max(0, song.songDuration ?? 0)
+    position = min(duration, max(0, song.elapsedSeconds ?? 0))
+    playing = song.isPaused == false
+    shuffle = nil
+    repeating = nil
+    videoID = song.videoId
+    service = song.service
+  }
 
   init?(app: MediaApp, response: NSAppleEventDescriptor) {
     guard response.numberOfItems == 8,
@@ -56,10 +111,24 @@ struct MediaState: Equatable, Sendable {
 }
 
 enum Media {
-  enum Action {
+  enum Action: Sendable {
     case toggle, next, previous, seek(Double), shuffle, repeatQueue
 
     func script(for app: MediaApp) -> String? {
+      if app == .vlc {
+        let command: String
+        switch self {
+        case .toggle: command = "play"
+        case .next: command = "next"
+        case .previous: command = "previous"
+        case .seek(let seconds):
+          guard seconds.isFinite, seconds >= 0, seconds <= Double(Int32.max) else { return nil }
+          command = "set current time to \(Int(seconds))"
+        default: return nil
+        }
+        return "tell application id \"\(app.bundleID)\" to \(command)"
+      }
+      guard app == .music || app == .spotify else { return nil }
       let statement: String
       switch self {
       case .toggle: statement = "playpause"
@@ -83,6 +152,19 @@ enum Media {
   private static let queue = DispatchQueue(label: "com.clipflow.media-script", qos: .utility)
 
   private static func stateScript(for app: MediaApp) -> NSAppleScript? {
+    if app == .vlc {
+      return NSAppleScript(source: """
+        with timeout of 2 seconds
+          tell application id "org.videolan.vlc"
+            set pos to current time
+            if pos < 0 then return {}
+            set playbackState to "paused"
+            if playing then set playbackState to "playing"
+            return {playbackState, name of current item, "", "", duration of current item, pos, missing value, missing value}
+          end tell
+        end timeout
+        """)
+    }
     let seconds =
       app == .spotify ? "(duration of current track) / 1000" : "duration of current track"
     let script = """
@@ -106,25 +188,36 @@ enum Media {
   // The scripts are created and reused on the media queue.
   private static let spotifyStateScript = stateScript(for: .spotify)
   private static let musicStateScript = stateScript(for: .music)
+  private static let vlcStateScript = stateScript(for: .vlc)
 
   private static func state(of app: MediaApp) -> MediaState? {
     guard app.running else { return nil }
-    let script = app == .spotify ? spotifyStateScript : musicStateScript
+    if app.browser { return BrowserMedia.read(app) }
+    let script = app == .vlc ? vlcStateScript : (app == .spotify ? spotifyStateScript : musicStateScript)
     var error: NSDictionary?
     guard let result = script?.executeAndReturnError(&error), error == nil
     else { return nil }
     return MediaState(app: app, response: result)
   }
 
-  static func refresh(completion: @escaping @Sendable (MediaState?) -> Void) {
+  static func preferred(_ states: [MediaState], current: MediaApp?) -> MediaState? {
+    let playing = states.filter(\.playing)
+    let candidates = playing.isEmpty ? states : playing
+    return candidates.first { $0.app == current } ?? candidates.first
+  }
+
+  static func refresh(current: MediaApp?, completion: @escaping @Sendable (MediaState?) -> Void) {
     queue.async {
-      let spotify = state(of: .spotify)
-      if spotify?.playing == true {
-        completion(spotify)
-        return
+      let sources = MediaApp.allCases.filter { $0.enabled && $0 != .youtubeMusic }
+      let states = sources.compactMap { state(of: $0) }
+      Task {
+        var available = states
+        if MediaApp.youtubeMusic.enabled, MediaApp.youtubeMusic.running,
+           let track = try? await DesktopMusic.shared.track() {
+          available.append(track)
+        }
+        completion(preferred(available.filter { $0.app.enabled }, current: current))
       }
-      let music = state(of: .music)
-      completion(music?.playing == true ? music : spotify ?? music)
     }
   }
 
@@ -163,10 +256,23 @@ enum Media {
   }
 
   static func perform(
-    _ action: Action, on app: MediaApp, completion: @escaping @Sendable (Bool) -> Void
+    _ action: Action, on media: MediaState, completion: @escaping @Sendable (Bool) -> Void
   ) {
     queue.async {
-      guard app.running, let script = action.script(for: app),
+      let app = media.app
+      guard app.enabled, app.running else { completion(false); return }
+      if app == .youtubeMusic {
+        Task {
+          do { try await DesktopMusic.shared.perform(action); completion(true) }
+          catch { completion(false) }
+        }
+        return
+      }
+      if app.browser {
+        completion(BrowserMedia.control(media, action: action))
+        return
+      }
+      guard let script = action.script(for: app),
         let command = NSAppleScript(source: script)
       else {
         completion(false)
@@ -211,7 +317,7 @@ final class NotchPanel: HorizontalScrollPanel {
   }
 }
 
-private final class NotchHostingView: NSHostingView<ModifiedContent<NotchWidgets, Appearance>> {
+private final class NotchHostingView: NSHostingView<ModifiedContent<ModifiedContent<NotchWidgets, GlassTheme>, Appearance>> {
   var hoverChanged: ((Bool) -> Void)?
   private var hoverTracking: NSTrackingArea?
 
@@ -397,7 +503,8 @@ private final class NotchHostingView: NSHostingView<ModifiedContent<NotchWidgets
     guard value != expanded, let panel else { return }
     collapseResize?.cancel()
     collapseResize = nil
-    let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    let preference = UserDefaults.standard.string(forKey: "glassMotion")
+    let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || preference == "off"
     if value {
       layoutPanel(expanded: true)
       panel.contentView?.layoutSubtreeIfNeeded()
@@ -542,7 +649,7 @@ private final class NotchHostingView: NSHostingView<ModifiedContent<NotchWidgets
     p.backgroundColor = .clear
     p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
     let view = NotchHostingView(
-      rootView: NotchWidgets(model: self, store: store, display: id).modifier(Appearance()))
+      rootView: NotchWidgets(model: self, store: store, display: id).modifier(GlassTheme()).modifier(Appearance()))
     view.hoverChanged = { [weak self] inside in self?.hover(inside, display: id) }
     view.sizingOptions = []
     p.contentView = view
@@ -562,7 +669,7 @@ private final class NotchHostingView: NSHostingView<ModifiedContent<NotchWidgets
   func refresh() {
     guard panel != nil, config.tabs.contains(.music), !loading else { return }
     loading = true
-    Media.refresh { state in
+    Media.refresh(current: media?.app) { state in
       DispatchQueue.main.async {
         self.loading = false
         let current = self.panel == nil ? nil : state
@@ -572,7 +679,8 @@ private final class NotchHostingView: NSHostingView<ModifiedContent<NotchWidgets
   }
   func control(_ action: Media.Action, on app: MediaApp) {
     mediaError = false
-    Media.perform(action, on: app) { success in
+    guard let media, media.app == app else { return }
+    Media.perform(action, on: media) { success in
       DispatchQueue.main.async {
         self.mediaError = !success
         self.refresh()
@@ -612,31 +720,34 @@ struct NotchMediaView: View {
           VStack(spacing: 8) {
             NotchPlaybackControls(model: model, media: media)
           }.frame(maxWidth: .infinity)
-          Group {
-            if let lyrics, lyricsFor == song {
-              LyricsPanel(lyrics: lyrics, position: media.position, playing: media.playing,
-                          accent: Palette.color(accentKey))
-            } else {
-              VStack(spacing: 10) {
-                Label("notch_lyrics", systemImage: "quote.opening").font(.headline)
-                if loadingLyrics || lyricsFor != song {
-                  ProgressView().controlSize(.small)
-                  Text("lyrics_searching").font(.caption)
-                } else if onlineLyrics {
-                  Text(lyricsFailed ? "lyrics_unavailable" : "lyrics_no_match")
-                    .font(.callout).foregroundStyle(.secondary)
-                  Button("try_again") { lyricRetry += 1 }
-                } else {
-                  Button("notch_lyrics_auto") { onlineLyrics = true }
-                }
-              }.multilineTextAlignment(.center).padding(10)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
-            }
-          }.frame(width: 272)
-            .transition(reduce ? .opacity : .opacity.combined(with: .offset(x: 14)))
+          if media.app.supportsLyrics {
+            Group {
+              if let lyrics, lyricsFor == song {
+                LyricsPanel(lyrics: lyrics, position: media.position, playing: media.playing,
+                            accent: Palette.color(accentKey))
+              } else {
+                VStack(spacing: 10) {
+                  Label("notch_lyrics", systemImage: "quote.opening").font(.headline)
+                  if loadingLyrics || lyricsFor != song {
+                    ProgressView().controlSize(.small)
+                    Text("lyrics_searching").font(.caption)
+                  } else if onlineLyrics {
+                    Text(lyricsFailed ? "lyrics_unavailable" : "lyrics_no_match")
+                      .font(.callout).foregroundStyle(.secondary)
+                    Button("try_again") { lyricRetry += 1 }
+                  } else {
+                    Button("notch_lyrics_auto") { onlineLyrics = true }
+                  }
+                }.multilineTextAlignment(.center).padding(10)
+                  .frame(maxWidth: .infinity, maxHeight: .infinity)
+                  .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+              }
+            }.frame(width: 272)
+              .transition(reduce ? .opacity : .opacity.combined(with: .offset(x: 14)))
+          }
         }.id(song)
           .task(id: song + [String(lyricRetry)]) {
+            guard media.app.supportsLyrics else { return }
             loadingLyrics = true
             lyricsFailed = false
             let library = await Media.libraryLyrics(for: media)
@@ -660,7 +771,7 @@ struct NotchMediaView: View {
         Image(systemName: "music.note").font(.largeTitle).foregroundStyle(Palette.color(accentKey))
         Text("notch_media_idle").font(.headline)
         HStack {
-          ForEach(MediaApp.allCases) { app in
+          ForEach(MediaApp.allCases.filter { !$0.browser && $0.enabled && $0.installedURL != nil }) { app in
             Button {
               model.open(app)
             } label: {
@@ -701,7 +812,7 @@ private struct NotchPlaybackControls: View {
           .font(.caption).foregroundStyle(.secondary).lineLimit(1)
       }
       Spacer()
-      Button(media.app.name) { model.open(media.app) }.controlSize(.small)
+      Button(media.service.map { $0 + " · " + media.app.name } ?? media.app.name) { model.open(media.app) }.controlSize(.small)
     }
 
     if model.config.wave {
@@ -711,15 +822,13 @@ private struct NotchPlaybackControls: View {
     }
 
     HStack(spacing: 20) {
-      button("shuffle", "notch_media_shuffle", .shuffle, active: media.shuffle == true)
-        .disabled(media.shuffle == nil)
+      if let shuffle = media.shuffle { button("shuffle", "notch_media_shuffle", .shuffle, active: shuffle) }
       button("backward.fill", "notch_media_previous", .previous)
       button(
         media.playing ? "pause.fill" : "play.fill",
         media.playing ? "Pause" : "start_btn", .toggle, active: true)
       button("forward.fill", "notch_media_next", .next)
-      button("repeat", "notch_media_repeat", .repeatQueue, active: media.repeating == true)
-        .disabled(media.repeating == nil)
+      if let repeating = media.repeating { button("repeat", "notch_media_repeat", .repeatQueue, active: repeating) }
     }.buttonStyle(NotchPress())
 
     Slider(
@@ -993,5 +1102,169 @@ actor LyricsLookup {
     let result = try query.bestMatch(in: data)
     last = (query, result, Date().addingTimeInterval(result == nil ? 60 : 1800))
     return result
+  }
+}
+
+// YouTube Music Desktop (th-ch) exposes an optional, authenticated loopback API.
+private final class LocalMusicSession: NSObject, URLSessionTaskDelegate {
+  func urlSession(_ session: URLSession, task: URLSessionTask,
+                  willPerformHTTPRedirection response: HTTPURLResponse,
+                  newRequest request: URLRequest,
+                  completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+    completionHandler(nil)
+  }
+}
+
+actor DesktopMusic {
+  static let shared = DesktopMusic()
+  private let account = "youtubeMusic.local"
+  private var token: String?
+  private let session = URLSession(configuration: .ephemeral, delegate: LocalMusicSession(), delegateQueue: nil)
+
+  static func endpoint(_ action: Media.Action) -> (String, Double?)? {
+    switch action {
+    case .toggle: return ("toggle-play", nil)
+    case .next: return ("next", nil)
+    case .previous: return ("previous", nil)
+    case .seek(let seconds) where seconds.isFinite && seconds >= 0: return ("seek-to", seconds)
+    default: return nil
+    }
+  }
+
+  private func send(_ route: String, seconds: Double? = nil) async throws -> Data {
+    let pairing = route == "auth"
+    let path = pairing ? "auth/ClipFlow" : "api/v1/" + route
+    let url = URL(string: "http://127.0.0.1:26538/" + path)!
+    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
+                             timeoutInterval: pairing ? 45 : 1.5)
+    request.httpMethod = route == "song" ? "GET" : "POST"
+    if !pairing {
+      if token == nil { token = try Keyring.get(account) }
+      guard let token, !token.isEmpty else { throw URLError(.userAuthenticationRequired) }
+      request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+    }
+    if let seconds {
+      request.httpBody = try JSONEncoder().encode(["seconds": seconds])
+      request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    }
+    let (data, response) = try await session.data(for: request)
+    guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode)
+    else { throw URLError(.badServerResponse) }
+    return data
+  }
+
+  func connect() async throws {
+    struct Access: Decodable { let accessToken: String }
+    guard MediaApp.youtubeMusic.running else { throw URLError(.cannotConnectToHost) }
+    let data = try await send("auth")
+    let access = try JSONDecoder().decode(Access.self, from: data)
+    guard !access.accessToken.isEmpty else { throw URLError(.userAuthenticationRequired) }
+    try Keyring.set(access.accessToken, account: account)
+    token = access.accessToken
+  }
+
+  func track() async throws -> MediaState? {
+    MediaState(app: .youtubeMusic, data: try await send("song"))
+  }
+
+  func perform(_ action: Media.Action) async throws {
+    guard let (route, seconds) = Self.endpoint(action) else { throw URLError(.unsupportedURL) }
+    _ = try await send(route, seconds: seconds)
+  }
+}
+
+enum BrowserMedia {
+  // Only fixed player operations are sent to matching YouTube tabs. No title,
+  // artist, page-supplied script or arbitrary URL is interpolated into commands.
+  static func javascript(action: Media.Action? = nil, videoID: String? = nil) -> String? {
+    let operation: String
+    if let action {
+      guard let videoID, videoID.wholeMatch(of: #/[A-Za-z0-9_-]{11}/#) != nil else { return nil }
+      let command: String
+      switch action {
+      case .toggle: command = "if (v.paused) v.play(); else v.pause();"
+      case .next, .previous:
+        let next: Bool
+        if case .next = action { next = true } else { next = false }
+        let selector = next ? ".next-button" : ".previous-button"
+        let method = next ? "nextVideo" : "previousVideo"
+        command = """
+          if (music) {
+            const b = document.querySelector('ytmusic-player-bar \(selector)');
+            if (!b || b.disabled) return ''; b.click();
+          } else {
+            const p = document.getElementById('movie_player');
+            if (!p || !p.\(method)) return ''; p.\(method)();
+          }
+          """
+      case .seek(let seconds) where seconds.isFinite && seconds >= 0:
+        command = "v.currentTime = \(seconds);"
+      default: return nil
+      }
+      operation = "if (id !== '\(videoID)') return ''; " + command + " return 'ok';"
+    } else {
+      operation = """
+        const m = navigator.mediaSession?.metadata;
+        const title = m?.title || document.title.replace(/ - YouTube( Music)?$/, '');
+        return JSON.stringify({title, artist:m?.artist || '', album:m?.album || '',
+          videoId:id, service:music ? 'YouTube Music' : 'YouTube', isPaused:v.paused,
+          songDuration:Number.isFinite(v.duration) ? v.duration : 0, elapsedSeconds:v.currentTime});
+        """
+    }
+    return """
+      (() => {
+        const music = location.hostname === 'music.youtube.com';
+        if (location.protocol !== 'https:' || (!music && location.hostname !== 'www.youtube.com')
+            || location.pathname !== '/watch') return '';
+        const id = new URL(location.href).searchParams.get('v');
+        const v = document.querySelector('video.html5-main-video') || document.querySelector('video');
+        if (!id || !v || v.ended || v.readyState < 1) return '';
+        \(operation)
+      })()
+      """
+  }
+
+  static func script(_ app: MediaApp, action: Media.Action? = nil, videoID: String? = nil) -> String? {
+    guard app.browser, let js = javascript(action: action, videoID: videoID) else { return nil }
+    let code = js.replacingOccurrences(of: "\n", with: " ")
+    let execute = app == .safari ? "do JavaScript jsCode in playerTab" : "execute playerTab javascript jsCode"
+    let result = action == nil ? "if answer is not \"\" then set end of matchesFound to answer" : "if answer is \"ok\" then return {\"ok\"}"
+    return """
+      set jsCode to "\(code)"
+      set matchesFound to {}
+      with timeout of 2 seconds
+        tell application id "\(app.bundleID)"
+          repeat with w in windows
+            try
+              set playerTabs to (every tab of w whose URL starts with "https://www.youtube.com/watch?" or URL starts with "https://music.youtube.com/watch?")
+              repeat with playerTab in playerTabs
+                try
+                  set answer to \(execute)
+                  \(result)
+                end try
+              end repeat
+            end try
+          end repeat
+        end tell
+      end timeout
+      return matchesFound
+      """
+  }
+
+  private static func run(_ source: String?) -> [String] {
+    guard let source, let command = NSAppleScript(source: source) else { return [] }
+    var error: NSDictionary?
+    let list = command.executeAndReturnError(&error)
+    guard error == nil, list.numberOfItems > 0 else { return [] }
+    return (1...list.numberOfItems).compactMap { list.atIndex($0)?.stringValue }
+  }
+
+  static func read(_ app: MediaApp) -> MediaState? {
+    let tracks = run(script(app)).compactMap { MediaState(app: app, data: Data($0.utf8)) }
+    return tracks.first(where: \.playing) ?? tracks.first
+  }
+
+  static func control(_ media: MediaState, action: Media.Action) -> Bool {
+    run(script(media.app, action: action, videoID: media.videoID)).first == "ok"
   }
 }

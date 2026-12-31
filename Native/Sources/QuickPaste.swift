@@ -368,6 +368,7 @@ struct QuickSections: View {
         }
         .overlay { if glass.enabled { Capsule().strokeBorder(glass.edge, lineWidth: 0.8) } }
         .animation(glass.animation, value: selected)
+        .waterBounce(selected, enabled: glass.motion == .spring, amount: 0.085)
         .contentShape(Capsule())
     }.buttonStyle(.plain).help(Text(verbatim: hint))
       .accessibilityAddTraits(selected ? .isSelected : [])
@@ -389,7 +390,7 @@ struct QuickCard: View {
   @State private var hovered = false
 
   var body: some View {
-    let colors = ClipboardColors(scheme: colorScheme)
+    let colors = ClipboardColors(scheme: colorScheme, onGlass: glass.liquid)
     let badge = ClipboardColors.badge(for: item.kind)
     let header = glass.enabled ? (background: badge.background.opacity(0.14), foreground: colors.text) : badge
     let shape = RoundedRectangle(cornerRadius: 16)
@@ -456,11 +457,11 @@ struct QuickCard: View {
         }.padding(.horizontal, 13).padding(.top, 11).padding(.bottom, 9)
           .contentShape(Rectangle())
       }.buttonStyle(.plain).help("copy_and_paste")
-        .onDrag { ClipboardDrag.externalProvider(for: item) }
+        .clipboardDrag(item)
     }.foregroundStyle(colors.text)
       .modifier(ContentEntrance())
       .frame(width: 292)
-      .background(colors.card.opacity(glass.cardOpacity))
+      .background(colors.card.opacity(glass.cardOpacity(in: colors.scheme)))
       .clipShape(shape)
       .overlay(
         shape.strokeBorder(
@@ -474,6 +475,7 @@ struct QuickCard: View {
       .offset(y: glass.enabled && hovered && !reduceMotion && glass.motion != .off ? -3 : 0)
       .animation(reduceMotion ? nil : glass.animation, value: selected)
       .animation(reduceMotion ? nil : glass.animation, value: hovered)
+      .waterBounce(hovered || selected, enabled: glass.motion == .spring, amount: 0.032)
       .onHover { hovered = $0 }
       .contextMenu {
         Actions(store: store, item: item, finish: finish, confirmRemoval: confirmRemoval)
@@ -486,7 +488,7 @@ struct QuickCard: View {
       VStack(spacing: 5) {
         ClipboardThumbnail(data: data, imageKey: item.imageKey)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .background(colors.panel, in: shape)
+          .background(colors.panel.opacity(glass.insetOpacity), in: shape)
           .clipShape(shape)
           .overlay { shape.strokeBorder(colors.border).allowsHitTesting(false) }
         PreviewAddress(item: item, terms: terms).layoutPriority(1)

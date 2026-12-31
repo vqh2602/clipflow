@@ -25,10 +25,20 @@ struct PictureMetadata {
   var display: String { "\(width) × \(height) px · " + FileSummary.size(Int64(bytes)) }
 
   static func pngFromTIFF(_ data: Data) -> Data? {
-    let png = NSMutableData()
     guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-      CGImageSourceGetCount(source) == 1,
-      let destination = CGImageDestinationCreateWithData(
+          CGImageSourceGetCount(source) == 1 else { return nil }
+    return firstFramePNG(source)
+  }
+
+  static func firstFramePNG(_ data: Data) -> Data? {
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+          CGImageSourceGetCount(source) > 0 else { return nil }
+    return firstFramePNG(source)
+  }
+
+  private static func firstFramePNG(_ source: CGImageSource) -> Data? {
+    let png = NSMutableData()
+    guard let destination = CGImageDestinationCreateWithData(
         png, UTType.png.identifier as CFString, 1, nil)
     else { return nil }
     CGImageDestinationAddImageFromSource(destination, source, 0, nil)

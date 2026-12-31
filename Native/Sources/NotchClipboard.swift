@@ -104,6 +104,7 @@ struct NotchClipboard: View {
   }
 }
 private struct NotchCard: View {
+  @Environment(\.clipboardGlass) private var style
   let store: Store
   let item: Clip
   let search: HistorySearch
@@ -165,26 +166,20 @@ private struct NotchCard: View {
         .overlay {
           let shape = RoundedRectangle(cornerRadius: 14)
           if hover || selected {
-            TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { tick in
-              let phase = reduceMotion ? 0 : tick.date.timeIntervalSinceReferenceDate * 2
-              let accent = Palette.color(accentKey)
-              let glow = AngularGradient(
-                colors: [accent, .white, accent.opacity(0.3), accent.opacity(0.5), accent],
-                center: .center, angle: .radians(phase))
-              shape.strokeBorder(glow, lineWidth: 4).blur(radius: 5).opacity(0.65)
-              shape.strokeBorder(glow, lineWidth: 2)
-            }.allowsHitTesting(false)
+            CosmicCardBorder(accent: Palette.color(accentKey), reduceMotion: reduceMotion || style.motion == .off)
+              .allowsHitTesting(false).accessibilityHidden(true)
           } else {
             shape.strokeBorder(.primary.opacity(0.13))
           }
         }
         .contentShape(Rectangle())
     }.buttonStyle(.plain)
-    .offset(y: hover && !reduceMotion ? -2 : 0)
+    .offset(y: hover && !reduceMotion && style.motion != .off ? -2 : 0)
+    .waterBounce(hover || selected, enabled: style.motion == .spring, amount: 0.046)
     .onHover { inside in
       withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.16)) { hover = inside }
     }
-    .onDrag { ClipboardDrag.externalProvider(for: item) }
+    .clipboardDrag(item)
     .contextMenu {
       Actions(store: store, item: item, finish: finish, confirmRemoval: { clip in
         finish(nil)
@@ -196,4 +191,74 @@ private struct NotchCard: View {
     .modifier(ContentEntrance())
   }
 
+}
+
+// Each unit travels from the midpoint of one rounded corner to the next.
+struct CardOrbit {
+  let size: CGSize
+  let radius = 12.5
+  func point(_ phase: Double) -> CGPoint {
+    let side = Int(floor(phase)) & 3
+    let width = (side.isMultiple(of: 2) ? size.width : size.height) - 28
+    let arc = radius * .pi / 4
+    let distance = (phase - floor(phase)) * (width + 2 * arc) - arc
+    let x: Double
+    let y: Double
+    if distance < 0 || distance > width {
+      let offset = distance < 0 ? 0.0 : width
+      let angle = (distance - offset) / radius
+      x = 14 + offset + radius * sin(angle)
+      y = 14 - radius * cos(angle)
+    } else {
+      x = 14 + distance
+      y = 1.5
+    }
+    switch side {
+    case 0: return CGPoint(x: x, y: y)
+    case 1: return CGPoint(x: size.width - y, y: x)
+    case 2: return CGPoint(x: size.width - x, y: size.height - y)
+    default: return CGPoint(x: y, y: size.height - x)
+    }
+  }
+}
+
+private struct CosmicCardBorder: View {
+  let accent: Color
+  let reduceMotion: Bool
+  @State private var start = Date()
+
+  var body: some View {
+    TimelineView(.animation(minimumInterval: 1 / 60, paused: reduceMotion)) { tick in
+      CosmicFrame(accent: accent, elapsed: reduceMotion ? 0 : max(0, tick.date.timeIntervalSince(start)))
+    }
+  }
+}
+
+private struct CosmicFrame: View {
+  let accent: Color
+  let elapsed: Double
+
+  var body: some View {
+    Canvas { context, size in
+      let orbit = CardOrbit(size: size)
+      let rect = CGRect(origin: .zero, size: size).insetBy(dx: 1.5, dy: 1.5)
+      let outline = Path(roundedRect: rect, cornerRadius: orbit.radius, style: .circular)
+      context.stroke(outline, with: .color(accent.opacity(0.35)), lineWidth: 1)
+      let time = elapsed / 1.05
+      let phase = time - 0.095 * sin(time * 2 * .pi)
+      let gradient = Gradient(colors: [accent.opacity(0), accent, accent, accent.opacity(0)])
+      for index in 0...1 {
+        let center = phase + Double(index * 2)
+        let start = orbit.point(center - 0.22)
+        let end = orbit.point(center + 0.22)
+        var line = Path()
+        line.move(to: start)
+        for step in -10...11 {
+          line.addLine(to: orbit.point(center + Double(step) * 0.02))
+        }
+        context.stroke(line, with: .linearGradient(gradient, startPoint: start, endPoint: end),
+                       style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+      }
+    }
+  }
 }

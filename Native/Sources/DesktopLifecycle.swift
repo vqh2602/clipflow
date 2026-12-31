@@ -8,6 +8,7 @@ import SwiftUI
   private var openSettings: (() -> Void)?
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    DispatchQueue.global(qos: .utility).async { ClipboardDrag.removeExpiredImages() }
     if ProcessInfo.processInfo.arguments.contains("--request-quick-paste-access") {
       AccessibilityAccess.request()
     }

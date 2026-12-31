@@ -635,3 +635,61 @@ extension NotchTests {
     }
   }
 }
+
+extension NotchTests {
+  func testCardCometsStayOppositeThroughRoundedCorners() {
+    let size = CGSize(width: 175, height: 143)
+    let orbit = CardOrbit(size: size)
+    var last = orbit.point(-1)
+    for i in -1000...4000 {
+      let phase = Double(i) / 1000
+      let p = orbit.point(phase)
+      let opposite = orbit.point(phase + 2)
+      XCTAssertEqual(p.x + opposite.x, size.width, accuracy: 0.001)
+      XCTAssertEqual(p.y + opposite.y, size.height, accuracy: 0.001)
+      XCTAssertLessThan(hypot(p.x - last.x, p.y - last.y), 0.18)
+      XCTAssertEqual(hypot(max(0, abs(p.x - 87.5) - 73.5), max(0, abs(p.y - 71.5) - 57.5)), 12.5, accuracy: 0.001)
+      last = p
+    }
+  }
+}
+
+extension NotchTests {
+  func testExternalPlayersAndSourceSelection() throws {
+    let paused = try XCTUnwrap(MediaState(app: .youtubeMusic, data: Data(
+      #"{"title":"Demo","artist":"Example","songDuration":90,"elapsedSeconds":102,"isPaused":true}"#.utf8)))
+    let playing = try XCTUnwrap(MediaState(app: .vivaldi, data: Data(
+      #"{"title":"Clip","service":"YouTube","videoId":"abc01234567","isPaused":false}"#.utf8)))
+    XCTAssertEqual(paused.position, 90)
+    XCTAssertFalse(paused.playing)
+    XCTAssertEqual(playing.service, "YouTube")
+    XCTAssertEqual(playing.duration, 0)
+    XCTAssertEqual(Media.preferred([paused, playing], current: .youtubeMusic), playing)
+    XCTAssertEqual(Media.preferred([paused], current: nil), paused)
+    XCTAssertNil(MediaState(app: .youtubeMusic, data: Data("{}".utf8)))
+    XCTAssertNil(Media.Action.shuffle.script(for: .vlc))
+    XCTAssertTrue(Media.Action.toggle.script(for: .vlc)?.contains("org.videolan.vlc") == true)
+    XCTAssertTrue(Media.Action.seek(40).script(for: .vlc)?.contains("set current time to 40") == true)
+    XCTAssertNil(Media.Action.seek(.infinity).script(for: .vlc))
+    XCTAssertNil(DesktopMusic.endpoint(.seek(.nan)))
+    XCTAssertEqual(DesktopMusic.endpoint(.seek(45))?.1, 45)
+    XCTAssertEqual(DesktopMusic.endpoint(.toggle)?.0, "toggle-play")
+    XCTAssertFalse(playing.app.supportsLyrics)
+    XCTAssertFalse(paused.app.supportsLyrics)
+  }
+
+  func testBrowserPlaybackTargetsAndCommands() throws {
+    XCTAssertNil(BrowserMedia.script(.music))
+    XCTAssertNil(BrowserMedia.javascript(action: .next, videoID: "invalid'ID!"))
+    XCTAssertNil(BrowserMedia.javascript(action: .toggle))
+    XCTAssertNil(BrowserMedia.javascript(action: .seek(-1), videoID: "abc01234567"))
+    for app in MediaApp.allCases where app.browser {
+      let script = try XCTUnwrap(BrowserMedia.script(app, action: .toggle, videoID: "abc01234567"))
+      XCTAssertTrue(script.contains(app.bundleID))
+      XCTAssertTrue(script.contains("https://music.youtube.com/watch?"))
+      XCTAssertTrue(script.contains("https://www.youtube.com/watch?"))
+      XCTAssertTrue(script.contains("id !== 'abc01234567'"))
+      XCTAssertTrue(script.contains(app == .safari ? "do JavaScript" : "execute playerTab javascript"))
+    }
+  }
+}

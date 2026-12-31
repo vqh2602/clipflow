@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import SwiftUI
 import XCTest
@@ -33,6 +34,23 @@ final class HistoryUITests: XCTestCase {
           let accent = try XCTUnwrap(NSColor(Palette.color(name)).usingColorSpace(.sRGB))
           let selected = try XCTUnwrap(surface.blended(withFraction: 0.10, of: accent))
           try verify(text, on: Color(nsColor: selected), "Selected card, \(scheme), \(name)")
+        }
+      }
+    }
+
+    // Simulate even an untinted backdrop after blur, including both extremes
+    // of a black/white pattern and its blended midpoint.
+    let glass = GlassStyle(mode: .liquid, transparency: 1)
+    for scheme in [ColorScheme.light, .dark] {
+      let colors = ClipboardColors(scheme: scheme, onGlass: true)
+      let panel = try XCTUnwrap(NSColor(colors.panel).usingColorSpace(.sRGB))
+      let card = try XCTUnwrap(NSColor(colors.card).usingColorSpace(.sRGB))
+      for level in [0.0, 0.5, 1.0] {
+        let backdrop = NSColor(srgbRed: level, green: level, blue: level, alpha: 1)
+        let base = try XCTUnwrap(backdrop.blended(withFraction: glass.paneOpacity(reading: false), of: panel))
+        let surface = try XCTUnwrap(base.blended(withFraction: glass.cardOpacity(in: scheme), of: card))
+        for text in [colors.text, colors.secondaryText, colors.link] {
+          try verify(text, on: Color(nsColor: surface), "Liquid glass, \(scheme), \(level)")
         }
       }
     }
@@ -672,7 +690,119 @@ extension HistoryUITests {
     }
   }
 
+  func testLiquidGlassPreservesReadingSurfacesAtMaximum() {
+    var style = GlassStyle(mode: .liquid)
+    func layers() -> [Double] {
+      [style.paneOpacity(reading: false), style.paneOpacity(reading: true),
+       style.cardOpacity(in: .light), style.insetOpacity, style.cardOpacity(in: .dark)]
+    }
+    for step in 1...100 {
+      let previous = layers()
+      style.transparency = Double(step) / 100
+      for (before, after) in zip(previous, layers()) { XCTAssertLessThan(after, before) }
+      XCTAssertEqual(layers(), layers().sorted())
+    }
+    XCTAssertGreaterThanOrEqual(style.paneOpacity(reading: false), 0.2)
+    XCTAssertGreaterThanOrEqual(style.paneOpacity(reading: true), 0.35)
+    XCTAssertGreaterThanOrEqual(style.cardOpacity(in: .light), 0.5)
+    XCTAssertGreaterThanOrEqual(style.insetOpacity, 0.5)
+    style = style.resolved(reduceTransparency: true, reduceMotion: false, increasedContrast: false)
+    XCTAssertTrue(layers().allSatisfy { $0 == 1 })
+  }
+
+  @MainActor func testSceneAnimationAndElasticity() throws {
+    XCTAssertEqual(WaterPulse.scale(0), CGSize(width: 1, height: 1))
+    for amount: CGFloat in [-0.1, 0.15] {
+      let scale = WaterPulse.scale(amount)
+      XCTAssertEqual(scale.width * scale.height, 1, accuracy: 0.001)
+      XCTAssertEqual(scale.height < 1, amount > 0)
+    }
+    XCTAssertEqual(GlassStyle().scene, .none)
+    for scene in AmbientTheme.allCases where scene != .none {
+      let style = GlassStyle(motion: .spring, scene: scene)
+      XCTAssertEqual(style.resolved(reduceTransparency: false, reduceMotion: true, increasedContrast: false).motion, .off)
+      XCTAssertEqual(style.resolved(reduceTransparency: true, reduceMotion: false, increasedContrast: false).scene, .none)
+      for language in AppLanguage.names.keys {
+        let key = "scene_" + scene.rawValue
+        XCTAssertNotEqual(AppLanguage.text(key, language: language), key)
+      }
+      if scene != .custom {
+        let movie = try XCTUnwrap(scene.url("mp4", custom: ""))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: movie.path))
+        XCTAssertNotNil(NSImage(contentsOf: try XCTUnwrap(scene.url("jpg", custom: ""))))
+      }
+    }
+    XCTAssertEqual(AmbientTheme.allCases.count, 10)
+    XCTAssertNil(AmbientTheme.custom.url("mp4", custom: "../invalid"))
+  }
+
+  @MainActor func testVideoThemes() async throws {
+    for scene in AmbientTheme.allCases where scene != .none && scene != .custom {
+      let asset = AVURLAsset(url: try XCTUnwrap(scene.url("mp4", custom: "")))
+      let tracks = try await asset.load(.tracks)
+      XCTAssertEqual(tracks.count, 1)
+      let track = try XCTUnwrap(tracks.first)
+      XCTAssertEqual(track.mediaType, .video)
+      let fps = try await track.load(.nominalFrameRate)
+      XCTAssertEqual(fps, 24, accuracy: 0.01)
+      let size = try await track.load(.naturalSize)
+      XCTAssertEqual(size, CGSize(width: 1280, height: 720))
+      let generator = AVAssetImageGenerator(asset: asset)
+      let frame = try await generator.image(at: CMTime(seconds: 1, preferredTimescale: 24))
+      XCTAssertEqual(frame.image.width, 1280)
+    }
+  }
+
+  @MainActor func testWallpaperImportAndPlayback() async throws {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let source = try XCTUnwrap(AmbientTheme.city.url("mp4", custom: ""))
+    let id = try await WallpaperImport.convert(source, into: directory)
+    let url = directory.appending(path: id + ".mp4")
+    XCTAssertNotNil(NSImage(contentsOf: directory.appending(path: id + ".jpg")))
+    let asset = AVURLAsset(url: url)
+    let tracks = try await asset.load(.tracks)
+    XCTAssertEqual(tracks.map(\.mediaType), [.video])
+    let view = WallpaperView()
+    view.configure(url: url, rate: 0.75, blur: 2)
+    XCTAssertNil(view.session)
+    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 320, height: 180),
+                        styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+    let second = WallpaperView()
+    second.configure(url: url, rate: 0.75, blur: 0)
+    let stack = NSStackView(views: [view, second])
+    stack.distribution = .fillEqually
+    panel.contentView = stack
+    panel.orderFrontRegardless()
+    defer { panel.orderOut(nil) }
+    for _ in 0..<30 {
+      if let player = view.session?.player, player.currentTime().seconds > 0.5 { break }
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    let session = try XCTUnwrap(view.session)
+    XCTAssertTrue(session === second.session)
+    for surface in [view, second] {
+      let layer = try XCTUnwrap(surface.layer?.sublayers?.compactMap { $0 as? AVPlayerLayer }.first)
+      XCTAssertTrue(layer.isReadyForDisplay)
+    }
+    second.isHidden = true
+    XCTAssertNil(second.session)
+    XCTAssertNotNil(view.session)
+    XCTAssertTrue(session.player.isMuted)
+    XCTAssertEqual(session.player.rate, 0.75)
+    XCTAssertGreaterThan(session.player.currentTime().seconds, 0)
+    panel.orderOut(nil)
+    try await Task.sleep(for: .milliseconds(350))
+    XCTAssertNil(view.session)
+  }
+
   @MainActor func testGlassLayouts() async throws {
+    try await checkGlassLayout(transparency: 0.72)
+    try await checkGlassLayout(transparency: 1)
+    try await checkGlassLayout(transparency: 0.72, scene: .cosmos)
+  }
+
+  @MainActor private func checkGlassLayout(transparency: Double, scene: AmbientTheme = .none) async throws {
     let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
     let board = NSPasteboard.withUniqueName()
     defer {
@@ -680,18 +810,21 @@ extension HistoryUITests {
       try? FileManager.default.removeItem(at: root)
     }
     let store = Store(storage: Storage(directory: root), board: board)
+    let link = Clip(content: "https://example.invalid/test", kind: "url", source: "Browser")
+    let swatch = Clip(content: "#3254FA", kind: "color", source: "Design")
     let sample = Clip(content: "Danh sách công việc\n• Kiểm tra giao diện\n• Xem lại lịch hẹn", kind: "text", source: "Notes")
     XCTAssertTrue(store.update {
       $0.clips = [sample, Clip(content: "let theme = Color.indigo", kind: "code", source: "Xcode"),
-                  Clip(content: "#3254FA", kind: "color", source: "Design")]
+                  swatch, link]
     })
     store.selected = sample.id
-    let style = GlassStyle(mode: .liquid, transparency: 0.72, colored: true)
+    let style = GlassStyle(mode: .liquid, transparency: transparency, colored: true, scene: scene, animateScene: false)
     for dark in [false, true] {
       for mini in [false, true] {
         let size = mini ? CGSize(width: 850, height: 282) : CGSize(width: 1000, height: 580)
         let window = NSPanel(contentRect: CGRect(origin: .zero, size: size),
-          styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+          styleMask: mini ? [.nonactivatingPanel, .borderless] : [.nonactivatingPanel, .titled, .fullSizeContentView],
+          backing: .buffered, defer: false)
         window.isOpaque = false
         window.backgroundColor = .clear
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -707,12 +840,32 @@ extension HistoryUITests {
         window.orderFrontRegardless()
         defer { window.orderOut(nil) }
         try await Task.sleep(for: .milliseconds(420))
-        XCTAssertEqual(view.bounds.size, size)
+        XCTAssertEqual(view.bounds.width, size.width)
+        XCTAssertEqual(view.bounds.height - view.safeAreaInsets.top, size.height)
+        func activeBlurs(_ node: NSView) -> [NSVisualEffectView] {
+          let children = node.subviews.flatMap(activeBlurs)
+          guard let effect = node as? NSVisualEffectView, effect.state == .active,
+            effect.blendingMode == .behindWindow, effect.alphaValue == 1,
+            !effect.isHiddenOrHasHiddenAncestor else { return children }
+          return children + [effect]
+        }
+        let blur = try XCTUnwrap(activeBlurs(view).first)
+        XCTAssertEqual(activeBlurs(view).count, 1)
+        if !mini {
+          // Changing between scrolling and fixed details must keep the same full-window backing.
+          for clip in [link, swatch, sample] {
+            store.selected = clip.id
+            try await Task.sleep(for: .milliseconds(160))
+            XCTAssertEqual(activeBlurs(view), [blur])
+            XCTAssertEqual(blur.convert(blur.bounds, to: view), view.bounds)
+          }
+        }
         let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: rep)
         let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
         let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
-        attachment.name = "Glass-\(mini ? "mini" : "main")-\(dark ? "dark" : "light")"
+        attachment.lifetime = .keepAlways
+        attachment.name = "Glass-\(scene.rawValue)-\(transparency)-\(mini ? "mini" : "main")-\(dark ? "dark" : "light")"
         add(attachment)
       }
     }
@@ -763,5 +916,137 @@ extension HistoryUITests {
         XCTAssertNotEqual(AppLanguage.text(group.title, language: language), group.title)
       }
     }
+  }
+}
+
+extension HistoryUITests {
+  @MainActor func testClipboardDragAttachments() async throws {
+    func provider(_ drag: ClipboardDrag) -> NSItemProvider {
+      let provider = NSItemProvider()
+      provider.register(drag)
+      return provider
+    }
+    func data(_ provider: NSItemProvider, _ type: String) async throws -> Data {
+      try await withCheckedThrowingContinuation { continuation in
+        _ = provider.loadDataRepresentation(forTypeIdentifier: type) { bytes, error in
+          if let bytes { continuation.resume(returning: bytes) }
+          else { continuation.resume(throwing: error ?? CocoaError(.fileReadUnknown)) }
+        }
+      }
+    }
+    // Read the same bytes as a native drop target that accepts file URLs only.
+    func droppedFile(_ raw: Data) throws -> URL {
+      let board = NSPasteboard.withUniqueName()
+      defer { board.releaseGlobally() }
+      let item = NSPasteboardItem()
+      XCTAssertTrue(item.setData(raw, forType: .fileURL))
+      XCTAssertTrue(board.writeObjects([item]))
+      let files = board.readObjects(forClasses: [NSURL.self],
+        options: [.urlReadingFileURLsOnly: true]) as? [URL]
+      return try XCTUnwrap(files?.first)
+    }
+    let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let files = ["Tài liệu #1.pdf", "two.txt"].map { root.appending(path: $0) }
+    for file in files { try Data([1,2,3]).write(to: file) }
+    let clip = Clip(content: files.map(\.path).joined(separator: "\n"), kind: "file")
+    let drags = ClipboardDrag.items(for: clip)
+    XCTAssertEqual(drags.count, 2)
+    XCTAssertEqual(Set(drags.map(\.dragID)).count, 2)
+    for (drag, file) in zip(drags, files) {
+      let source = provider(drag)
+      XCTAssertFalse(source.hasItemConformingToTypeIdentifier("public.plain-text"))
+      let bytes = try await data(source, "public.file-url")
+      let url = try droppedFile(bytes)
+      XCTAssertEqual(url.path, file.path)
+      let reference: ClipboardReference = try await withCheckedThrowingContinuation { continuation in
+        _ = source.loadTransferable(type: ClipboardReference.self) { continuation.resume(with: $0) }
+      }
+      XCTAssertEqual(reference.payload, ClipboardDrag.payload(for: clip))
+    }
+    let bitmap = try XCTUnwrap(NSBitmapImageRep(
+      bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 7, bitsPerSample: 8, samplesPerPixel: 4,
+      hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+    for format in [NSBitmapImageRep.FileType.png, .tiff] {
+      let bytes = try XCTUnwrap(bitmap.representation(using: format, properties: [:]))
+      let image = Clip(content: "Image", kind: "image", image: bytes)
+      let source = provider(try XCTUnwrap(ClipboardDrag.items(for: image).first))
+      let raw = try await data(source, "public.file-url")
+      let file = try droppedFile(raw)
+      defer { try? FileManager.default.removeItem(at: file) }
+      let png = try await data(source, "public.png")
+      XCTAssertEqual(file.pathExtension, "png")
+      XCTAssertEqual(try Data(contentsOf: file), png)
+      XCTAssertEqual(PictureMetadata(png)?.height, 7)
+      XCTAssertFalse(source.hasItemConformingToTypeIdentifier("public.plain-text"))
+    }
+    let text = Clip(content: "Xin chào", kind: "text")
+    let source = provider(try XCTUnwrap(ClipboardDrag.items(for: text).first))
+    let raw = try await data(source, "public.utf8-plain-text")
+    XCTAssertEqual(String(decoding: raw, as: UTF8.self), text.content)
+    XCTAssertFalse(source.hasItemConformingToTypeIdentifier("public.file-url"))
+  }
+}
+
+extension HistoryUITests {
+  func testMissingAttachmentsNeverExportPathsOrImageLabels() async throws {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let file = directory.appending(path: "lost.txt")
+    try Data([1]).write(to: file)
+    let clip = Clip(content: file.path + "\n" + directory.appending(path: "missing").path, kind: "file")
+    let first = ClipboardDrag.items(for: clip)
+    XCTAssertEqual(first.map(\.file), [file])
+    try FileManager.default.removeItem(at: file)
+    do {
+      _ = try await first[0].attachmentURL()
+      XCTFail("An attachment deleted during a drag must not be exported")
+    } catch { XCTAssertEqual((error as NSError).code, NSFileReadNoSuchFileError) }
+
+    for item in [clip, Clip(content: "Image", kind: "image", image: Data([1,2,3]))] {
+      let drag = try XCTUnwrap(ClipboardDrag.items(for: item).first)
+      let provider = NSItemProvider()
+      provider.register(drag)
+      XCTAssertTrue(provider.hasItemConformingToTypeIdentifier(ClipboardReference.type.identifier))
+      for type in ["public.file-url", "public.png", "public.plain-text"] {
+        XCTAssertFalse(provider.hasItemConformingToTypeIdentifier(type))
+      }
+    }
+  }
+
+  func testAnimatedImageRetainsFramesAndReusesTemporaryFile() async throws {
+    let gif = NSMutableData()
+    let destination = try XCTUnwrap(CGImageDestinationCreateWithData(gif, "com.compuserve.gif" as CFString, 2, nil))
+    let context = try XCTUnwrap(CGContext(data: nil, width: 12, height: 8, bitsPerComponent: 8,
+      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    for level: CGFloat in [0.1, 0.9] {
+      context.setFillColor(red: level, green: 0, blue: 0, alpha: 1)
+      context.fill(CGRect(x: 0, y: 0, width: 12, height: 8))
+      CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), nil)
+    }
+    XCTAssertTrue(CGImageDestinationFinalize(destination))
+    let bytes = gif as Data
+    let clip = Clip(content: "Image", kind: "image", image: bytes)
+    let drag = try XCTUnwrap(ClipboardDrag.items(for: clip).first)
+    async let first = drag.attachmentURL()
+    async let second = drag.attachmentURL()
+    let (a, b) = try await (first, second)
+    defer { try? FileManager.default.removeItem(at: a); try? FileManager.default.removeItem(at: b) }
+    XCTAssertEqual(a, b)
+    XCTAssertEqual(a.pathExtension, "gif")
+    XCTAssertEqual(try Data(contentsOf: a), bytes)
+    let provider = NSItemProvider()
+    provider.register(drag)
+    let preview: Data = try await withCheckedThrowingContinuation { continuation in
+      _ = provider.loadDataRepresentation(forTypeIdentifier: "public.png") { png, error in
+        if let png { continuation.resume(returning: png) }
+        else { continuation.resume(throwing: error ?? CocoaError(.fileReadUnknown)) }
+      }
+    }
+    XCTAssertEqual(PictureMetadata(preview)?.width, 12)
+    XCTAssertEqual(PictureMetadata(preview)?.type?.identifier, "public.png")
+    XCTAssertNil(PictureMetadata.pngFromTIFF(bytes))
   }
 }

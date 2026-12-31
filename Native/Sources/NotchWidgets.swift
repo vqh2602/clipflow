@@ -102,6 +102,7 @@ struct NotchWidgets: View {
   }
   private var physicalNotchWidth: CGFloat { model.physicalNotchWidth(on: screen) }
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.clipboardGlass) private var appearance
   @AppStorage("notchGlass") private var glass = false
   @AppStorage("notchTransparency") private var transparency = 72.0
   @Environment(\.accessibilityReduceTransparency) private var opaque
@@ -156,6 +157,11 @@ struct NotchWidgets: View {
             NotchGlassTint(base: base, amount: amount)
           }.allowsHitTesting(false).transition(.identity)
         } else { base.transition(.identity) }
+        if expanded && appearance.scene != .none {
+          AmbientBackdrop(notch: true)
+            .mask(LinearGradient(colors: [.clear, .white.opacity(0.6), .white],
+                                 startPoint: .top, endPoint: .bottom))
+        }
       }
       .overlay {
         if !reduceMotion {
@@ -178,6 +184,7 @@ struct NotchWidgets: View {
       .animation(reduceMotion ? nil : .spring(duration: 0.44, bounce: 0.18), value: model.timerFinished)
       .environment(\.colorScheme, backgroundScheme)
       .mask(reveal)
+      .waterBounce(expanded, enabled: appearance.motion == .spring, amount: 0.035, anchor: .top)
       .contentShape(reveal)
       .position(x: viewport.size.width / 2, y: full.height / 2)
     }
@@ -208,7 +215,7 @@ struct NotchWidgets: View {
               if tab == .ai { model.quickChat.focusRequested = true }
               guard selected != tab else { return }
               previousTab = selected
-              withAnimation(reduceMotion ? nil : .spring(duration: 0.34, bounce: 0.12)) {
+              withAnimation(reduceMotion ? nil : appearance.animation) {
                 model.tab = tab
               }
             } label: {
@@ -666,12 +673,14 @@ struct NotchReveal: Shape {
 }
 
 struct NotchPress: ButtonStyle {
+  @Environment(\.clipboardGlass) private var style
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .opacity(configuration.isPressed ? 0.76 : 1)
-      .scaleEffect(configuration.isPressed && !reduceMotion ? 0.91 : 1)
-      .animation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.28), value: configuration.isPressed)
+      .scaleEffect(configuration.isPressed && !reduceMotion && style.motion != .off ? 0.91 : 1)
+      .waterBounce(!configuration.isPressed, enabled: style.motion == .spring, amount: 0.14)
+      .animation(reduceMotion ? nil : style.animation, value: configuration.isPressed)
   }
 }
 
@@ -750,6 +759,7 @@ struct NotchPreferences: View {
       Toggle("Expand on hover", isOn: $model.config.hover)
       Toggle("Auto collapse", isOn: $model.config.collapse)
       Toggle("Music waveform", isOn: $model.config.wave)
+      MediaSourceSettings(model: model)
       Section("notch_lyrics") {
         Toggle("notch_lyrics_auto", isOn: $onlineLyrics)
         Text("notch_lyrics_hint").font(.caption).foregroundStyle(.secondary)
@@ -1171,5 +1181,64 @@ struct NotchAlarm: View {
                                  center: .top, startRadius: 5, endRadius: 340))
       .background(scheme == .dark ? Color.black : .white)
       .onAppear { ringing = !reduce }
+  }
+}
+
+private struct MediaSourceSettings: View {
+  @ObservedObject var model: Notch
+  @State private var connecting = false
+  @State private var status: LocalizedStringKey?
+  @AppStorage("mediaSource.youtubeMusic") private var desktop = false
+  var body: some View {
+    Section("media_sources") {
+      ForEach(MediaApp.allCases.filter { !$0.browser && $0 != .youtubeMusic }) { app in
+        SourceToggle(app: app, model: model)
+      }
+      if MediaApp.youtubeMusic.installedURL != nil {
+        Toggle("YouTube Music", isOn: $desktop)
+          .onChange(of: desktop) { _, _ in status = nil; model.refresh() }
+        if desktop {
+          Text("media_desktop_hint").font(.caption).foregroundStyle(.secondary)
+          HStack {
+            Button("media_connect") {
+              connecting = true
+              status = nil
+              Task {
+                defer { connecting = false }
+                do {
+                  try await DesktopMusic.shared.connect()
+                  status = "media_connected"
+                  model.refresh()
+                } catch { status = "media_connect_failed" }
+              }
+            }.disabled(connecting)
+            if connecting { ProgressView().controlSize(.small) }
+            if let status { Text(status).font(.caption) }
+          }
+        }
+      }
+      DisclosureGroup("YouTube / YouTube Music") {
+        Text("media_browser_hint").font(.caption).foregroundStyle(.secondary)
+        ForEach(MediaApp.allCases.filter { $0.browser && $0.installedURL != nil }) { app in
+          SourceToggle(app: app, model: model)
+        }
+      }
+    }
+  }
+
+  private struct SourceToggle: View {
+    let app: MediaApp
+    let model: Notch
+    @AppStorage private var enabled: Bool
+    init(app: MediaApp, model: Notch) {
+      self.app = app
+      self.model = model
+      _enabled = AppStorage(wrappedValue: app.defaultEnabled, app.preference)
+    }
+    var body: some View {
+      Toggle(app.name, isOn: $enabled)
+        .disabled(app.installedURL == nil)
+        .onChange(of: enabled) { _, _ in model.refresh() }
+    }
   }
 }
