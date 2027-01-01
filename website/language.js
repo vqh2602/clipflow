@@ -1,5 +1,11 @@
 const translate = (() => {
   const english = {
+    "9 tính năng mới": "9 new features",
+    "9 tính năng": "9 new",
+    "mới.": "features.",
+    "Chọn một chương để xem cách dùng. Video minh họa bằng dữ liệu mẫu trên bản macOS Native đang phát triển.": "Choose a chapter to see how it works. This illustrated preview uses sample data from the upcoming native Mac build.",
+    "Video minh họa 9 tính năng mới": "A tour of nine new features",
+    "Nhấn ⌃ V để mở bảng nhanh. Với một thẻ, bấm chuột phải. Với nhiều thẻ, bật Chọn nhiều rồi bấm mũi tên cạnh Dán tất cả.": "Press ⌃ V for Quick Paste. Right-click one card, or use Select Multiple and click the arrow beside Paste All.",
     "ClipFlow — Lịch sử clipboard trên Mac":
       "ClipFlow — Clipboard history for Mac",
     "Tìm lại văn bản, màu sắc, ảnh và liên kết đã sao chép. Mở ClipFlow bằng Control + V hoặc ngay trên notch của Mac.":

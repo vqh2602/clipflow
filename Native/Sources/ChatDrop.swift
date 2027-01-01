@@ -39,19 +39,82 @@ import ApplicationServices
   }
 
   private static func webChat(_ node: AXUIElement) -> Bool {
+    chatPage(node) != nil
+  }
+
+  private static func chatPage(_ node: AXUIElement) -> (AXUIElement, URL)? {
     var ancestor: AXUIElement? = node
     for _ in 0..<20 {
       guard let current = ancestor else { break }
       if attribute(current, kAXRoleAttribute) as? String == "AXWebArea" {
         let address = attribute(current, kAXURLAttribute) ?? attribute(current, kAXDocumentAttribute)
-        if let url = address as? URL { return chatWebsite(url) }
+        if let url = address as? URL { return chatWebsite(url) ? (current, url) : nil }
         if let raw = address as? String,
-           let url = URL(string: raw) { return chatWebsite(url) }
-        return false
+           let url = URL(string: raw) { return chatWebsite(url) ? (current, url) : nil }
+        return nil
       }
       ancestor = parent(current)
     }
-    return false
+    return nil
+  }
+
+  // Removing a thumbnail can move browser focus to a button or the page.
+  // Never move focus across tabs or into another conversation on retry.
+  @MainActor struct WebFocus {
+    let editor: AXUIElement
+    let page: AXUIElement
+    let address: URL
+    private let domID: String?
+    private let role: String?
+    private let frame: CGRect?
+
+    init?(_ node: AXUIElement) {
+      guard let (area, url) = ChatEditor.chatPage(node),
+            ChatEditor.isEditor(role: ChatEditor.attribute(node, kAXRoleAttribute) as? String,
+              subrole: ChatEditor.attribute(node, kAXSubroleAttribute) as? String,
+              editable: ChatEditor.attribute(node, "AXEditable") as? Bool == true)
+      else { return nil }
+      editor = node
+      page = area
+      address = url
+      domID = ChatEditor.attribute(node, "AXDOMIdentifier") as? String
+      role = ChatEditor.attribute(node, kAXRoleAttribute) as? String
+      frame = ChatEditor.bounds(node)
+    }
+
+    // A contenteditable can replace its accessible node after the text paste.
+    // Only accept its replacement in the original page, at the same position.
+    static func matchesReplacement(oldID: String?, newID: String?, oldFrame: CGRect?,
+                                   newFrame: CGRect?, textMatches: Bool) -> Bool {
+      guard let oldFrame, let newFrame, !oldFrame.isEmpty, !newFrame.isEmpty,
+            oldFrame.intersects(newFrame), abs(oldFrame.minX - newFrame.minX) < 10 else { return false }
+      if let oldID, !oldID.isEmpty { return oldID == newID && textMatches }
+      return (newID ?? "").isEmpty && textMatches && abs(oldFrame.width - newFrame.width) < 10
+    }
+
+    func matches(_ current: AXUIElement, pasted: String?) -> Bool {
+      guard let (area, url) = ChatEditor.chatPage(current),
+            CFEqual(area, page), url == address else { return false }
+      if CFEqual(editor, current) { return true }
+      guard let pasted, !pasted.isEmpty, let other = WebFocus(current), other.role == role,
+            let value = ChatEditor.attribute(current, kAXValueAttribute) as? String else { return false }
+      return Self.matchesReplacement(oldID: domID, newID: other.domID, oldFrame: frame,
+        newFrame: other.frame, textMatches: value.trimmingCharacters(in: .newlines) == pasted.trimmingCharacters(in: .newlines))
+    }
+
+    func restore(from current: AXUIElement, pasted: String?) -> Bool {
+      if matches(current, pasted: pasted) { return true }
+      guard let (area, url) = ChatEditor.chatPage(current),
+            CFEqual(area, page), url == address else { return false }
+      if CFEqual(editor, current) { return true }
+      guard let (oldArea, oldURL) = ChatEditor.chatPage(editor),
+            CFEqual(oldArea, area), oldURL == url,
+            let role = ChatEditor.attribute(current, kAXRoleAttribute) as? String,
+            ["AXWebArea", "AXButton", "AXGroup"].contains(role),
+            ChatEditor.attribute(current, "AXEditable") as? Bool != true,
+            !IsSecureEventInputEnabled() else { return false }
+      return AXUIElementSetAttributeValue(editor, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success
+    }
   }
 
   private static func bounds(_ node: AXUIElement) -> CGRect? {

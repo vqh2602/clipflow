@@ -31,6 +31,14 @@ Nhấn chuột phải vào thẻ trong lịch sử hoặc Quick Paste. Các tùy
 - Mở Xem trước để xem ảnh, kích thước, đường dẫn, nội dung hoặc thống kê văn bản. Ảnh cục bộ có thanh phóng to. Trong Chỉnh sửa, bạn có thể vẽ, tô sáng, thêm chữ và số thứ tự, làm mờ vùng ảnh, vẽ hình chữ nhật, hình elip hoặc mũi tên, rồi lưu PNG. Thanh công cụ có chọn và di chuyển chú thích, hoàn tác, làm lại và xoay ảnh.
 - Có thể mở cửa sổ chính bằng nút cửa sổ trong Quick Paste. Khi cần nhập liệu, các lệnh từ bảng nhanh sẽ mở hộp thoại trong cửa sổ chính.
 
+## Xem trước khi dán, che dữ liệu và dán lại
+
+- Với một mục, mở menu của thẻ → **Xem trước khi dán**. Bấm thẻ trong Quick Paste vẫn dán nhanh như trước. Khi chọn nhiều mục, **Dán tất cả** mở bảng xem trước từ lịch sử, Quick Paste và Touch Notch. Kéo nhóm chữ kèm ảnh hoặc tệp vào ô chat được ClipFlow nhận diện cũng mở bảng này. Kéo thả thông thường và sao chép trực tiếp không qua bộ che dữ liệu.
+- Kiểm tra tên ứng dụng đích và dấu chọn từng mục. Trong bảng xem trước thông thường, bấm tên ứng dụng để đổi đích. ClipFlow giữ các mục đã chọn và vùng che khi đổi đích. Nếu dùng trình duyệt, kiểm tra cả tab và cuộc trò chuyện đang mở. Khi kéo thả vào ô chat, đích được cố định theo ô đã thả. Với nhóm hỗn hợp, Finder mặc định lấy tệp và ảnh, các trình soạn thảo được nhận diện như VS Code mặc định lấy chữ. Khi chọn cả hai, ClipFlow ghép các đoạn chữ bằng xuống dòng, gửi lệnh dán chữ trước rồi mới đến đính kèm. Ứng dụng đích quyết định định dạng nào được nhận. ClipFlow không bấm gửi tin nhắn. Nếu thiếu quyền dán, có thể chọn **Sao chép**.
+- Bật **Che thông tin nhạy cảm** trước khi xác nhận. ClipFlow tìm các mẫu như email, số điện thoại, dãy số dài, OTP và một số khóa truy cập trên máy. Các giá trị lặp lại trong chữ dùng chung nhãn trong một lượt quét. Bấm bút chì để sửa bản chữ sắp dán. Với ảnh, Vision nhận dạng chữ và ClipFlow che cả dòng phát hiện bằng mảng đặc. Kéo trên ảnh để che thêm, dùng mũi tên để hoàn tác vùng vẽ cuối. Ảnh xuất là PNG tĩnh, chỉ giữ một khung hình. Tệp kể cả PDF và ảnh không xử lý được đều bị loại khi bật chế độ này.
+- Kiểm tra kết quả trước khi dán. Nhận dạng có thể bỏ sót, đặc biệt với chữ nhỏ, mã bị tách dòng, khuôn mặt và mã QR. Bản gốc trong lịch sử không thay đổi. Bản đã xử lý được ghi vào clipboard hệ thống khi xác nhận. Ảnh đính kèm được xuất thành tệp tạm theo cơ chế hiện có của ứng dụng.
+- Sau khi yêu cầu dán, bảng **Dán lại** hiện trong 90 giây. Biểu tượng máy bay giấy cho biết đã gửi lệnh, chưa xác nhận ứng dụng đích nhận được dữ liệu. Nếu chuyển ứng dụng, đổi ô nhập khi có thông tin Trợ năng, hoặc sao chép nội dung khác giữa hai lần dán, ClipFlow dừng bước tiếp theo. Kiểm tra bản nháp rồi chọn **Dán lại chữ** hoặc **Dán lại đính kèm** trên bảng này hoặc tab Clipboard của Touch Notch. Nếu vừa bỏ ảnh, hãy bấm lại vào ô soạn thảo đúng cuộc trò chuyện trước khi xác nhận. Khi trình duyệt cung cấp thông tin Trợ năng, ClipFlow có thể đưa con trỏ về ô nhập cũ trong cùng trang. Đóng bảng, khóa máy hoặc khóa lại bộ sưu tập liên quan sẽ kết thúc phiên.
+
 ## Xem trước và nhận dạng chữ
 
 - Chọn liên kết rồi nhấn biểu tượng mắt để tải bản xem trước. Tùy chọn tự tải trong cài đặt chung mặc định tắt. Khi tải, ứng dụng liên hệ với trang đích và có thể tải ảnh bìa từ máy chủ khác. Tiêu đề, mô tả và tên trang được lưu cùng mục lịch sử và có thể tìm kiếm. Bản xem trước tự tải được dùng lại trong 7 ngày. Nút làm mới tải lại ngay. Với liên kết ảnh trực tiếp, Xem trước hiển thị ảnh, kích thước gốc và dung lượng khi tải thành công.
@@ -116,11 +124,27 @@ Gói ZIP cục bộ nằm ở `.build/distribution/clipflow-macos-swift.zip`. Sc
 
 ## Dán chữ kèm ảnh và tệp vào ô chat
 
-Đặt con trỏ trong ô chat, nhấn Control-V, chọn nhiều mục rồi nhấn Enter hoặc **Dán tất cả**. Khi nhận diện Zalo, Telegram, ChatGPT hoặc Codex, ClipFlow dán văn bản trước và dán nhóm tệp sau khoảng 0,4 giây. Giữ con trỏ trong cùng ô cho đến khi tệp xuất hiện. ClipFlow không nhấn gửi. Trong trình duyệt, dùng mũi tên cạnh nút dán và chọn **Dán vào chat**. Menu cũng cho phép chỉ dán chữ hoặc chỉ dán tệp.
+Đặt con trỏ trong ô chat, nhấn Control-V, chọn nhiều mục rồi nhấn Enter hoặc **Dán tất cả**. Kiểm tra bản xem trước và xác nhận **Dán mục đã chọn**. Khi nhận diện Zalo, Telegram, ChatGPT hoặc Codex, ClipFlow dán văn bản trước và dán nhóm tệp sau khoảng 0,4 giây. Giữ con trỏ trong cùng ô cho đến khi tệp xuất hiện. ClipFlow không nhấn gửi. Trong trình duyệt, dùng mũi tên cạnh nút dán và chọn **Dán vào chat**. Menu cũng cho phép chỉ dán chữ hoặc chỉ dán tệp.
 
 **Sao chép tất cả** đưa cả chuỗi văn bản và danh sách tệp vào clipboard. Khi kéo nhóm có cả chữ và tệp vào ô soạn tin nhắn, chờ viền sáng rồi thả. ClipFlow dùng quyền Trợ năng của macOS để nhận diện và đặt tiêu điểm đúng ô. ClipFlow dán chữ và đính kèm tệp như khi chọn **Dán tất cả**. Nếu không có viền sáng hoặc khi dùng ⌘V thủ công, ứng dụng đích quyết định nhận định dạng nào. Dùng **Dán vào chat** nếu ứng dụng chỉ nhận một định dạng.
 
-## MCP cục bộ
+## Hàng đợi, mẫu và công cụ lịch sử
+
+Với một thẻ, mở menu bằng chuột phải hoặc dấu ba chấm. Khi chọn nhiều thẻ trong cửa sổ chính, Quick Paste hay Touch Notch, mở nút mũi tên tròn cạnh nút dán.
+
+- **Thêm vào hàng đợi** giữ thứ tự hiển thị, mỗi ID chỉ có một lần. Trong tab clipboard của Touch Notch, kiểm tra tiến độ, mục tiếp theo và tên ứng dụng đích cạnh mũi tên, chọn Dán tiếp, quay lại, bỏ qua hoặc hoán đổi hai mục kế tiếp. Bấm chỉ số tiến độ để sắp xếp hoặc xóa từng mục. Nếu tắt Notch, mở Hàng đợi dán ở thanh bên. Hàng đợi chỉ nằm trong bộ nhớ và không lấy mục trong bảng khóa. Dán tiếp chuyển con trỏ sau khi đã gửi lệnh dán. Quay lại không xóa nội dung đã dán trong app khác. Phím ⌘V giữ nguyên hành vi hệ thống.
+- **Bộ sưu tập thông minh** → **Lưu tìm kiếm** ở thanh bên lưu biểu thức trong ô tìm kiếm, ví dụ `host:github.com type:url` hoặc `app:Safari has:ocr`. Đặt tên, xem vài kết quả rồi lưu. Bấm tên để áp dụng lại truy vấn trên lịch sử thường. Kết quả cập nhật theo lịch sử. Nhấn chuột phải để sửa hoặc xóa. Các nút lọc riêng ngoài ô tìm kiếm không được lưu cùng biểu thức.
+- **Mẫu động** cho phép nhập tên người nhận `{name}`, địa chỉ `{address}`, ngày trên máy `{date}`, các đoạn chữ đã chọn `{clipboard}` và nhóm ảnh `{image}`. Bấm Chọn nội dung để thay lựa chọn. Ảnh được đính kèm riêng. Tên và địa chỉ nhập trong ô điền mẫu chỉ dùng cho lần này. Chọn Xem trước khi dán để kiểm tra và che thông tin. Câu tìm kiếm và phần thân mẫu lưu cục bộ trong `clipboard-tools.plist`, không mã hóa và không đồng bộ. Không nhập bí mật trực tiếp vào mẫu lưu.
+- **Dán theo định dạng** trên thẻ chữ cho phép chọn Bản gốc, HTML, RTF hoặc Markdown. Menu con Sao chép chỉ ghi clipboard. ClipFlow giữ HTML và RTF từ lần sao chép mới nếu tổng dung lượng hai định dạng không quá 2 MiB. Hai bản này có thể chứa liên kết và thông tin không hiện trong chữ thuần. Chúng lưu cùng lịch sử cục bộ và bị loại khi sửa chữ hoặc dùng bản đã che. Nếu không có định dạng gốc, ứng dụng dùng chữ thuần để tạo HTML hoặc RTF. Markdown hỗ trợ liên kết, khối mã và một số kiểu chữ thông dụng. Ứng dụng đích quyết định nhận định dạng nào.
+- **So sánh hai mục** hiện khi chọn đúng hai mục chữ. Mặc định so từ mục dưới lên mục trên. Có thể đảo chiều, sao chép riêng các dòng thêm hoặc xóa và tắt chế độ bỏ qua thứ tự khóa JSON. Nếu một bên không phải đối tượng hay mảng JSON hợp lệ, ứng dụng so theo dòng. Giới hạn tổng cộng 512.000 byte đầu vào và 4.000 dòng sau định dạng.
+
+## Quyền AI tạm thời
+
+Chọn các thẻ văn bản trong lịch sử thường → Quyền AI tạm thời → xem lại dữ liệu → Cho phép 10 phút. Mở Cấu hình công cụ và dùng cấu hình có biến môi trường `CLIPFLOW_ACCESS_TOKEN` trong công cụ cần cấp quyền. Kết nối lại MCP sau khi thay cấu hình. Không cần bật quyền tìm kiếm toàn bộ trước đó. Mọi công cụ có mã phiên đều có thể tìm trong các mục được chọn. Không chia sẻ mã hoặc đưa cấu hình vào Git.
+
+Mỗi phiên dùng mã riêng. Trong phiên, kết nối không kèm mã không đọc được lịch sử. Có thể thu hồi từ thanh bên hoặc Cài đặt → Chia sẻ. Phiên kết thúc khi hết hạn, thoát ứng dụng, máy ngủ, khóa màn hình, đổi người dùng hoặc mục đã chọn thay đổi hay không còn công khai. ClipFlow không tự khôi phục quyền tìm kiếm toàn bộ. Thu hồi không xóa dữ liệu công cụ đã nhận. Gỡ cấu hình có mã cũ khi dùng xong.
+
+## MCP cục bộ cho toàn bộ lịch sử thường
 
 Mở Cài đặt → Chia sẻ và bật MCP (mặc định tắt). Sao chép cấu hình JSON cho Claude Code hoặc Cursor, hoặc mục TOML cho Codex từ giao diện. Đường dẫn trỏ tới tệp thực thi ClipFlow trên máy. Giữ ClipFlow chạy và khởi động lại kết nối MCP sau khi thêm cấu hình.
 

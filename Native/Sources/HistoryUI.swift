@@ -104,7 +104,7 @@ struct ClipboardSelection {
     let app = bundle?.lowercased() ?? ""
     if app == "com.apple.finder" { return .files }
     if chat || Self.chatApp(bundle: bundle, name: name) { return .chat }
-    if ["com.apple.textedit", "com.apple.terminal", "com.googlecode.iterm2",
+    if ["com.apple.textedit", "com.coteditor.coteditor", "com.apple.terminal", "com.googlecode.iterm2",
         "com.apple.dt.xcode", "com.microsoft.vscode", "com.todesktop.230313mzl4w4u92"].contains(app) {
       return .text
     }
@@ -141,16 +141,20 @@ struct MixedPasteMenu: View {
 
   var body: some View {
     let selection = ClipboardSelection(items)
-    if selection.mixed {
+    if !items.isEmpty {
       Menu {
-        Button("paste_chat", systemImage: "message") {
-          if store.reviewPaste(items, mode: .chat) { finish() }
-        }
-        Button("paste_text_only", systemImage: "text.alignleft") {
-          if store.reviewPaste(items, mode: .text) { finish() }
-        }
-        Button("paste_attachments_only", systemImage: "paperclip") {
-          if store.reviewPaste(items, mode: .files) { finish() }
+        ToolMenuActions(store: store, items: items, finish: finish)
+        if selection.mixed {
+          Divider()
+          Button("paste_chat", systemImage: "message") {
+            if store.reviewPaste(items, mode: .chat) { finish() }
+          }
+          Button("paste_text_only", systemImage: "text.alignleft") {
+            if store.reviewPaste(items, mode: .text) { finish() }
+          }
+          Button("paste_attachments_only", systemImage: "paperclip") {
+            if store.reviewPaste(items, mode: .files) { finish() }
+          }
         }
       } label: {
         Image(systemName: "chevron.down.circle").frame(width: 24, height: 26)
@@ -498,8 +502,9 @@ struct HistorySidebar: View {
     List {
       Section("library") {
         ForEach(["All", "Pinned", "image", "url", "code"], id: \.self) { key in
-          let selected = store.folder == nil && store.filter == key
+          let selected = store.activeSmart == nil && store.folder == nil && store.filter == key
           Button {
+            store.leaveSmart()
             store.folder = nil
             store.filter = key
             store.typeFilters.removeAll()
@@ -524,6 +529,7 @@ struct HistorySidebar: View {
             .waterBounce(selected, enabled: glass.motion == .spring, amount: 0.075)
         }
       }
+      ToolSidebar(store: store, service: store.mcp)
       Section {
         Button {
           vault = true

@@ -26,7 +26,8 @@ struct PasteAttempt {
 @MainActor final class PasteReview: NSObject, ObservableObject, NSWindowDelegate {
   weak var store: Store?
   let originals: [Clip]
-  let target: NSRunningApplication?
+  let sources: [Clip]
+  @Published private(set) var target: NSRunningApplication?
   let editor: ChatEditor?
   @Published var included: Set<String>
   @Published var redacted = false
@@ -35,15 +36,19 @@ struct PasteAttempt {
   @Published var attempt: PasteAttempt?
   @Published var sending = false
   @Published var extra = [String: [CGRect]]()
+  var webFocus: ChatEditor.WebFocus?
+  private(set) var deliveredText: String?
+  private(set) var retrying = false
   private var scan: Task<Void, Never>?
   private var expiry: Task<Void, Never>?
-  private var panel: NSPanel?
+  private(set) var panel: NSPanel?
   private var observers = Set<AnyCancellable>()
 
   init(store: Store, items: [Clip], target: NSRunningApplication?,
-       mode: ClipboardSelection.Mode? = nil, editor: ChatEditor? = nil) {
+       mode: ClipboardSelection.Mode? = nil, editor: ChatEditor? = nil, sources: [Clip]? = nil) {
     self.store = store
     self.originals = items
+    self.sources = sources ?? items
     self.target = target
     self.editor = editor
     let group = ClipboardSelection(items)
@@ -53,11 +58,38 @@ struct PasteAttempt {
     included = Set(chosen.map(\.id))
   }
 
-  var isCurrent: Bool { originals.allSatisfy { store?.historyItem($0.id) == $0 } }
+  var isCurrent: Bool {
+    sources.allSatisfy { source in
+      guard let current = store?.historyItem(source.id) else { return false }
+      return current.content == source.content && current.kind == source.kind
+        && current.image == source.image && current.originalFormats == source.originalFormats
+        && current.metadataJSON == source.metadataJSON && current.folders == source.folders
+    }
+  }
   var scanning: Bool { redacted && result == nil }
-  var visible: [Clip] { redacted ? result?.clips ?? [] : originals }
-  var selected: [Clip] { visible.filter { included.contains($0.id) } }
+  var visible: [Clip] {
+    let group = ClipboardSelection(redacted ? result?.clips ?? [] : originals)
+    return group.textClips + group.attachments
+  }
+  var selected: [Clip] { visible.filter { included.contains($0.id) && (!$0.content.isEmpty || $0.image != nil) } }
   var destination: String { target?.localizedName ?? AppLanguage.text("copy") }
+
+  // A drag is bound to the editor under the pointer. For ordinary previews,
+  // switching apps keeps the reviewed subset and masks, including on retry.
+  func selectTarget(_ app: NSRunningApplication) {
+    guard editor == nil, !sending, attempt == nil, isCurrent, !app.isTerminated,
+          app.processIdentifier != getpid(), app.activationPolicy == .regular else { return }
+    guard app.isActive || app.activate(options: []) else {
+      error = "paste_destination_inactive"
+      return
+    }
+    if target?.processIdentifier != app.processIdentifier {
+      webFocus = nil
+      deliveredText = nil
+    }
+    target = app
+    error = nil
+  }
 
   func setPrivacy(_ value: Bool) {
     redacted = value
@@ -92,12 +124,14 @@ struct PasteAttempt {
   private func showReview() {
     guard let panel else { return }
     panel.title = AppLanguage.text("review_paste")
-    let screen = panel.screen ?? NSScreen.main
+    let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? panel.screen ?? NSScreen.main
     let height = min(570, (screen?.visibleFrame.height ?? 720) - 60)
     panel.contentView = NSHostingView(rootView: PasteReviewView(review: self)
-      .frame(width: 540, height: height).modifier(Appearance()))
+      .frame(width: 540, height: height).background(Color(nsColor: .windowBackgroundColor)).modifier(Appearance()))
     panel.setContentSize(.init(width: 540, height: height))
-    panel.center()
+    if let frame = screen?.visibleFrame {
+      panel.setFrameOrigin(.init(x: frame.midX - panel.frame.width / 2, y: frame.midY - panel.frame.height / 2))
+    } else { panel.center() }
     panel.makeKeyAndOrderFront(nil)
   }
 
@@ -125,11 +159,12 @@ struct PasteAttempt {
   }
 
   func finish() {
+    if let attempt, attempt.sentText { deliveredText = attempt.selection.text }
     sending = false
     guard let panel, store?.pasteReview === self else { return }
     panel.title = AppLanguage.text("review_recovery") + " · " + destination
     panel.contentView = NSHostingView(rootView: PasteReceipt(review: self)
-      .frame(width: 420, height: 124).modifier(Appearance()))
+      .frame(width: 420, height: 124).background(Color(nsColor: .windowBackgroundColor)).modifier(Appearance()))
     panel.setContentSize(.init(width: 420, height: 124))
     if let frame = (panel.screen ?? NSScreen.main)?.visibleFrame {
       panel.setFrameOrigin(.init(x: frame.maxX - panel.frame.width - 16, y: frame.minY + 16))
@@ -145,6 +180,7 @@ struct PasteAttempt {
     guard let attempt, !sending, isCurrent, !items.isEmpty,
           items.allSatisfy({ attempt.items.contains($0) }) else { return }
     expiry?.cancel()
+    retrying = true
     included = Set(items.map(\.id))
     self.attempt = nil
     showReview()
@@ -179,7 +215,7 @@ private struct PasteReceipt: View {
             Label("review_media", systemImage: attempt.sentFiles ? "paperplane.fill" : "pause.circle")
           }
           Spacer()
-          Text("review_timeout").font(.caption).foregroundStyle(.secondary)
+          Text("review_timeout").font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
         }
         HStack {
           if !attempt.selection.textClips.isEmpty {
@@ -191,32 +227,61 @@ private struct PasteReceipt: View {
           Spacer()
           Button("Done") { review.close() }
         }
-      }.padding(16)
+      }.padding(16).buttonStyle(.bordered)
     }
   }
 }
 
 private struct PasteReviewView: View {
   @ObservedObject var review: PasteReview
+  @State private var editing: String?
   var body: some View {
     let selected = review.selected
     let group = ClipboardSelection(selected)
     let omitted = review.originals.count - selected.count
+    let imageCount = group.attachments.filter { $0.kind == "image" || $0.image != nil }.count
+    let fileCount = group.attachments.filter { $0.kind == "file" }.reduce(0) { $0 + $1.pasteboardFileURLs.count }
     VStack(alignment: .leading, spacing: 12) {
       HStack {
         if let url = review.target?.bundleURL {
           Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 32, height: 32)
         }
         VStack(alignment: .leading) {
-          Text(verbatim: review.destination).font(.title3.bold()).lineLimit(1)
-          Text(group.mixed ? "paste_chat" : group.attachments.isEmpty ? "paste_text_only" : "paste_attachments_only")
-            .font(.caption).foregroundStyle(.secondary)
+          if review.editor == nil {
+            Menu {
+              ForEach(NSWorkspace.shared.runningApplications.filter {
+                $0.activationPolicy == .regular && $0.processIdentifier != getpid() && !$0.isTerminated
+              }, id: \.processIdentifier) { app in
+                Button { review.selectTarget(app) } label: {
+                  Text(verbatim: app.localizedName ?? app.bundleIdentifier ?? String(app.processIdentifier))
+                }
+              }
+            } label: {
+              Text(verbatim: review.destination).lineLimit(1)
+            }.fixedSize().disabled(review.sending)
+          } else {
+            Text(verbatim: review.destination).font(.title3.bold()).lineLimit(1)
+          }
+          HStack(spacing: 10) {
+            if !group.textClips.isEmpty {
+              Label(String(group.textClips.count), systemImage: "text.alignleft").help("text")
+            }
+            if group.mixed { Image(systemName: "arrow.right") }
+            if imageCount > 0 { Label(String(imageCount), systemImage: "photo").help("images") }
+            if fileCount > 0 { Label(String(fileCount), systemImage: "doc").help("files") }
+          }.font(.caption).foregroundStyle(.secondary).monospacedDigit()
         }
         Spacer()
         if omitted > 0 && !review.scanning {
           Label("\(omitted) " + AppLanguage.text("review_omitted"), systemImage: "minus.circle")
             .foregroundStyle(.orange)
         }
+      }
+      if review.retrying {
+        Label("review_refocus", systemImage: "cursorarrow.click").font(.caption).foregroundStyle(.secondary)
+      }
+      if group.mixed {
+        Label("paste_chat", systemImage: "message").font(.caption).foregroundStyle(.secondary)
       }
       Divider()
       Toggle(isOn: Binding(get: { review.redacted }, set: { review.setPrivacy($0) })) {
@@ -246,7 +311,7 @@ private struct PasteReviewView: View {
                   .labelsHidden().toggleStyle(.checkbox)
                 content(clip).frame(maxWidth: .infinity, alignment: .leading)
                   .opacity(review.included.contains(clip.id) ? 1 : 0.5)
-              }.padding(10).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+              }.padding(10).background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
             }
           }
         }.frame(maxHeight: .infinity)
@@ -267,7 +332,7 @@ private struct PasteReviewView: View {
         Button("review_confirm") { review.submit(copyOnly: false) }
           .disabled(selected.isEmpty || review.target == nil).buttonStyle(.borderedProminent)
       }
-    }.padding(18)
+    }.padding(18).buttonStyle(.bordered)
   }
 
   @ViewBuilder private func content(_ clip: Clip) -> some View {
@@ -284,7 +349,22 @@ private struct PasteReviewView: View {
         if !PasteAttempt.filesAvailable([clip]) { Text("preview_file_missing").foregroundStyle(.red) }
       }
     } else {
-      Text(verbatim: clip.content).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+      HStack(alignment: .top) {
+        if review.redacted, editing == clip.id {
+          TextEditor(text: Binding(get: { clip.content }, set: { value in
+            guard let i = review.result?.clips.firstIndex(where: { $0.id == clip.id }) else { return }
+            review.result?.clips[i].content = value
+          })).font(.body).frame(height: 110)
+        } else {
+          Text(verbatim: clip.content).textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if review.redacted {
+          Button { editing = editing == clip.id ? nil : clip.id } label: {
+            Image(systemName: editing == clip.id ? "checkmark" : "pencil")
+          }.help(editing == clip.id ? "Done" : "edit_clipboard")
+        }
+      }
     }
   }
 }
@@ -322,7 +402,7 @@ private struct ManualMask: View {
       HStack {
         Text("review_draw").font(.caption).foregroundStyle(.secondary)
         Spacer()
-        Button { boxes.removeLast() } label: { Image(systemName: "arrow.uturn.backward") }
+        Button { if !boxes.isEmpty { boxes.removeLast() } } label: { Image(systemName: "arrow.uturn.backward") }
           .disabled(boxes.isEmpty).help("review_undo")
       }
     }

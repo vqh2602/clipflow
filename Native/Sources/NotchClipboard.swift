@@ -62,6 +62,10 @@ struct NotchClipboard: View {
         .onChange(of: store.library.folders) { _, names in
           if case .folder(let name) = filter.section, !names.contains(name) { filter.select(.all) }
         }
+      if let review = store.pasteReview {
+        NotchRetry(review: review) { paste(nil) }
+      }
+      QueueBar(store: store) { paste(nil) }
       if !request.query.isEmpty && !matches.contains(request) {
         ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
       } else if results.isEmpty {
@@ -168,7 +172,7 @@ private struct NotchCard: View {
             FileCard(item: item, compact: true, searchTerms: search.terms)
           } else {
             Text(ClipboardSearchHighlight.text(item.cardText, terms: search.terms, scheme: scheme))
-              .lineLimit(4).multilineTextAlignment(.leading)
+              .lineLimit(store.queue.ids.isEmpty ? 4 : 2).multilineTextAlignment(.leading)
               .font(
                 .system(
                   size: 12, design: ["code", "json"].contains(item.kind) ? .monospaced : .default)
@@ -192,7 +196,7 @@ private struct NotchCard: View {
             scheme: scheme))
             .lineLimit(1).foregroundStyle(.secondary)
         }
-      }.font(.caption).padding(9).frame(width: 175, height: 143)
+      }.font(.caption).padding(9).frame(width: 175, height: store.queue.ids.isEmpty ? 143 : 108)
         .background(.primary.opacity(hover ? 0.24 : 0.10), in: RoundedRectangle(cornerRadius: 14))
         .overlay {
           let shape = RoundedRectangle(cornerRadius: 14)
@@ -290,6 +294,34 @@ private struct CosmicFrame: View {
         context.stroke(line, with: .linearGradient(gradient, startPoint: start, endPoint: end),
                        style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
       }
+    }
+  }
+}
+
+private struct NotchRetry: View {
+  @ObservedObject var review: PasteReview
+  let collapse: () -> Void
+
+  var body: some View {
+    if let attempt = review.attempt, !review.sending {
+      HStack {
+        Label("review_recovery", systemImage: "arrow.counterclockwise")
+        Text(verbatim: review.destination).lineLimit(1)
+        Spacer()
+        if !attempt.selection.textClips.isEmpty {
+          Button("review_retry_text") {
+            collapse()
+            review.retry(attempt.selection.textClips)
+          }
+        }
+        if !attempt.selection.attachments.isEmpty {
+          Button("review_retry_files") {
+            collapse()
+            review.retry(attempt.selection.attachments)
+          }
+        }
+        Button("Done") { review.close() }
+      }.font(.caption).buttonStyle(.bordered)
     }
   }
 }

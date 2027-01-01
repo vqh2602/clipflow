@@ -7,14 +7,23 @@ import CoreText
 /// Exists only during one scan. Labels are stable across every clip and OCR row.
 struct PastePrivacy {
   private static let rules: [(String, NSRegularExpression)] = [
-    ("SECRET", #"(?i)\b(?:password|passwd|secret|api[_ -]?key|token)\b["']?\s*[:=]\s*["']([^"'\r\n]+)["']"#),
-    ("SECRET", #"(?i)\b(?:bearer|api[_ -]?key|access[_ -]?token|auth[_ -]?token|token|password|passwd|secret|otp|authorization)\b["']?(?:[ \t]*[:=][ \t]*|[ \t]+)["']?(?:(?:bearer|basic)[ \t]+)?([^\s"';,&}]+)"#),
+    ("SECRET", #"(?i)\b(?:password|passwd|secret|api[_ -]?key|(?:access[_ -]?|auth[_ -]?)?token|authorization)\b["']?\s*[:=]\s*["']([^"'\r\n]+)["']"#),
+    ("SECRET", #"(?i)\b(?:bearer|api[_ -]?key|access[_ -]?token|auth[_ -]?token|token(?![ \t]+count\b)|password|passwd|secret|authorization)\b["']?(?:[ \t]*[:=][ \t]*|[ \t]+)["']?(?:(?:bearer|basic)[ \t]+)?([^\s"';,&}]+)"#),
     ("SECRET", #"\b(?:sk-[\w-]{10,}|gh[pousr]_[\w-]{12,}|github_pat_[\w-]{12,}|AKIA[A-Z0-9]{16}|eyJ[\w-]+\.[\w-]+\.[\w-]+)\b"#),
     ("EMAIL", #"(?i)(?<![\p{L}\d._%+'-])[\p{L}\d._%+'-]++@[\p{L}\d.-]++"#),
     ("NUMBER", #"(?<!\d)\+?\d(?:[ .()\-]{0,3}\d){8,18}(?!\d)"#),
+    ("OTP", #"(?i)\botp\b["']?[ \t]*[:=][ \t]*["']?([a-z0-9_-]{4,})"#),
+    ("OTP", #"(?i)\b(?:otp|mã[ \t]+(?:xác[ \t]+(?:thực|nhận)|bảo[ \t]+mật|đăng[ \t]+nhập)|(?:verification|security|login)[ -]code)\b[^\d\r\n]{0,40}(\d{4,8})(?!\d)"#),
     ("OTP", #"(?m)^[ \t]*\d{4,8}[ \t]*$"#),
     ("SECRET", #"[A-Za-z0-9_+/=-]{48,}"#)
   ].map { ($0.0, try! NSRegularExpression(pattern: $0.1)) }
+
+  static func containsCredential(_ text: String) -> Bool {
+    let range = NSRange(text.startIndex..., in: text)
+    return rules.contains { type, regex in
+      (type == "SECRET" || type == "OTP") && regex.firstMatch(in: text, range: range) != nil
+    }
+  }
 
   private var aliases = [String: String]()
   private var totals = [String: Int]()

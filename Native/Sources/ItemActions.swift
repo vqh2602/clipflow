@@ -67,6 +67,7 @@ extension Store {
           next.content = content
           next.kind = Clip.classify(content)
           next.metadataJSON = nil
+          next.originalFormats = nil
         }
         if let image { next.replaceImage(image) }
         data.clips[index] = next
@@ -139,6 +140,24 @@ struct Actions: View {
     Button("review_paste", systemImage: "eye") {
       if store.reviewPaste([item]) { finish?(nil) }
     }.help("review_paste")
+    if item.kind != "image", item.kind != "file", item.image == nil {
+      Menu("tool_format", systemImage: "doc.richtext") {
+        ForEach(PasteFormat.allCases, id: \.self) { format in
+          Button(format.title) {
+            if store.applyFormat(format, clip: item, paste: true) { finish?(nil) }
+          }
+        }
+        Divider()
+        Menu("copy") {
+          ForEach(PasteFormat.allCases, id: \.self) { format in
+            Button(format.title) {
+              if store.applyFormat(format, clip: item, paste: false) { finish?(nil) }
+            }
+          }
+        }
+      }
+    }
+    ToolMenuActions(store: store, items: [item]) { finish?(nil) }
     if let plain = item.plainCopy {
       Button("paste_as_plain_text", systemImage: "text.alignleft") {
         if let finish { finish(plain) } else { store.paste(plain, to: store.pasteTarget) }

@@ -13,6 +13,7 @@ struct Clip: Codable, Identifiable, Equatable, Sendable {
   var image: Data?
   var count = 1
   var metadataJSON: String?
+  var originalFormats: OriginalFormats?
 
   static func classify(_ value: String) -> String {
     let s = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -196,6 +197,7 @@ struct Library: Codable {
     var item = incoming
     if mode != .createNew, let i = clips.firstIndex(where: { $0.hasSameClipboardContent(as: item) })
     {
+      if incoming.content == clips[i].content { clips[i].originalFormats = incoming.originalFormats }
       if mode == .keepPosition {
         clips[i].count += 1
         return

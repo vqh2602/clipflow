@@ -1,0 +1,113 @@
+#nav a[href="#new"],
+.nine-more {
+  color: var(--accent);
+  font-weight: 600;
+}
+.nine-more {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 16px;
+}
+.nine-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(274px, 27%);
+  gap: clamp(18px, 3vw, 44px);
+  align-items: start;
+}
+.nine-player video {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16/9;
+  background: #141726;
+  border-radius: 22px;
+  box-shadow: 0 18px 40px -20px #351e1470;
+}
+.nine-player video:fullscreen {
+  height: 100%;
+  border-radius: 0;
+}
+.nine-tip {
+  margin: 26px 0 0;
+  border-left: 3px solid var(--accent);
+  padding-left: 18px;
+  min-height: 100px;
+}
+.nine-tip strong {
+  font-size: clamp(19px, 2vw, 25px);
+  letter-spacing: -0.025em;
+}
+.nine-tip p {
+  color: #665a50;
+  margin-top: 7px;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.nine-list {
+  display: grid;
+  gap: 5px;
+}
+.nine-list button {
+  display: flex;
+  text-align: left;
+  align-items: center;
+  gap: 12px;
+  padding: 0 14px;
+  min-height: clamp(46px, 4.4vw, 57px);
+  border-radius: 14px;
+  font-size: 15px;
+  font-weight: 550;
+}
+.nine-list span,
+.nine-list small {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #846455;
+}
+.nine-list small {
+  margin-left: auto;
+}
+.nine-list button:hover {
+  background: #f4eae0;
+}
+.nine-list [aria-current="true"],
+.nine-list [aria-current="true"]:hover {
+  background: var(--ink);
+  color: white;
+}
+.nine-list [aria-current="true"] :is(span, small) {
+  color: #ffbd91;
+}
+@media (max-width: 900px) {
+  .nine-stage {
+    grid-template-columns: 1fr;
+  }
+  .nine-list {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .nine-list small {
+    display: none;
+  }
+  .nine-list button {
+    font-size: 14px;
+    padding: 8px;
+    gap: 7px;
+  }
+  .nine-player video {
+    border-radius: 14px;
+  }
+}
+@media (max-width: 650px) {
+  .nine-list {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .nine-tip {
+    min-height: 132px;
+    margin-top: 19px;
+    padding-left: 12px;
+  }
+  .nine-list button {
+    font-size: 13px;
+    background: #f6eee5;
+  }
+}

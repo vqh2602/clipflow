@@ -14,6 +14,8 @@
 <script src="language.js" defer></script>
 <script src="app.js" defer></script>
 <script src="explore.js" defer></script>
+    <link rel="stylesheet" href="nine.css">
+    <script src="nine.js" defer></script>
   </head>
   <body id="top">
     <svg width="0" height="0" style="position: absolute" aria-hidden="true">
@@ -43,7 +45,7 @@
         <a class="brand" href="#top"
           ><img src="media/icon.png" alt="" />ClipFlow</a
         >
-        <nav id="nav"><a href="#notch">Touch Notch</a><a href="#tools">Công cụ</a><a href="#themes">Giao diện</a><a href="#demo">Video tổng quan</a><a href="#more">Thư viện</a><a href="#guide">Hướng dẫn</a><a href="#faq">Hỏi đáp</a></nav>
+        <nav id="nav"><a href="#notch">Touch Notch</a><a href="#tools">Công cụ</a><a href="#themes">Giao diện</a><a href="#new">9 tính năng mới</a><a href="#more">Thư viện</a><a href="#guide">Hướng dẫn</a><a href="#faq">Hỏi đáp</a></nav>
         <div class="actions">
           <a id="language" href="?lang=en" lang="en" hreflang="en" aria-label="Switch to English" title="English">EN</a>
           <a
@@ -79,7 +81,7 @@
             class="pill"
             href="https://github.com/vqh2602/clipflow/releases/latest"
             ><svg><use href="#apple" /></svg>Tải miễn phí cho Mac</a
-          ><a class="watch" href="#notch"
+          ><a class="watch" href="#new"
             ><svg viewBox="0 0 24 24">
               <circle cx="12" cy="12" r="10" />
               <path
@@ -177,6 +179,27 @@
           </div>
           <div class="status" role="status">Thử chọn một thẻ để sao chép</div>
         </div>
+      </section>
+      <section id="new" class="section" aria-labelledby="nine-title">
+        <div class="eyebrow">macOS Native · 01:03 · 60 fps</div>
+        <h2 id="nine-title">9 tính năng <em>mới.</em></h2>
+        <p class="lede">Chọn một chương để xem cách dùng. Video minh họa bằng dữ liệu mẫu trên bản macOS Native đang phát triển.</p>
+        <div class="nine-stage">
+          <div class="nine-player">
+            <video controls playsinline preload="none" width="1920" height="1080"
+              aria-label="Video minh họa 9 tính năng mới" poster="media/nine.jpg" src="media/nine.mp4">
+              <track kind="captions" srclang="en" label="English" src="media/nine.en.vtt">
+              <track kind="captions" srclang="vi" label="Tiếng Việt" src="media/nine.vi.vtt">
+            </video>
+            <div class="nine-tip">
+              <strong></strong>
+              <p></p>
+            </div>
+          </div>
+          <div class="nine-list" role="group" aria-label="Chọn đoạn video"></div>
+        </div>
+        <p class="footnote">Nhấn ⌃ V để mở bảng nhanh. Với một thẻ, bấm chuột phải. Với nhiều thẻ, bật Chọn nhiều rồi bấm mũi tên cạnh Dán tất cả.</p>
+        <a class="nine-more" href="#demo">Video tổng quan <svg><use href="#arr"/></svg></a>
       </section>
       <section class="section" id="notch">
   <div class="eyebrow">Touch Notch · ⌥ Space</div>

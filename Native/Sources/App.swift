@@ -120,6 +120,9 @@ struct MainView: View {
           .accessibilityAddTraits(.isModal)
       }
     }
+    .sheet(item: $store.toolRequest) { request in
+      ToolSheet(store: store, request: request).modifier(Appearance())
+    }
     .sheet(item: $store.lockRequest) { CollectionLockSheet(store: store, request: $0) }
     .onDisappear { if store.unlockedFolder != nil { store.folder = nil } }
     .onReceive(NotificationCenter.default.publisher(for: NSWindow.didMiniaturizeNotification)) { note in

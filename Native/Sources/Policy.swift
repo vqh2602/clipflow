@@ -93,16 +93,11 @@ struct HistoryPolicy: Codable, Equatable {
       kAXFocusedUIElementAttribute as CFString,
       &focusedValue
     ) == .success, let focusedElement = focusedValue as! AXUIElement? {
-      var roleValue: CFTypeRef?
-      if AXUIElementCopyAttributeValue(
-        focusedElement,
-        kAXRoleAttribute as CFString,
-        &roleValue
-      ) == .success,
-        let role = roleValue as? String,
-        role == "AXSecureTextField"
-      {
-        return true
+      for attribute in [kAXRoleAttribute, kAXSubroleAttribute] {
+        var value: CFTypeRef?
+        if AXUIElementCopyAttributeValue(focusedElement, attribute as CFString, &value) == .success,
+          value as? String == "AXSecureTextField"
+        { return true }
       }
     }
 
@@ -142,7 +137,8 @@ extension Clip {
       in: .whitespacesAndNewlines)
   }
   var estimatedMetadataBytes: Int {
-    content.utf8.count + note.utf8.count + (metadataJSON?.utf8.count ?? 0) + 256
+    let base = content.utf8.count + note.utf8.count + (metadataJSON?.utf8.count ?? 0) + 256
+    return base + (originalFormats?.size ?? 0)
   }
 }
 
