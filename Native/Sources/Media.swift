@@ -317,7 +317,7 @@ final class NotchPanel: HorizontalScrollPanel {
   }
 }
 
-private final class NotchHostingView: NSHostingView<ModifiedContent<NotchWidgets, Appearance>> {
+private final class NotchHostingView: NSHostingView<ModifiedContent<ModifiedContent<NotchWidgets, GlassTheme>, Appearance>> {
   var hoverChanged: ((Bool) -> Void)?
   private var hoverTracking: NSTrackingArea?
 
@@ -503,7 +503,8 @@ private final class NotchHostingView: NSHostingView<ModifiedContent<NotchWidgets
     guard value != expanded, let panel else { return }
     collapseResize?.cancel()
     collapseResize = nil
-    let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    let preference = UserDefaults.standard.string(forKey: "glassMotion")
+    let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || preference == "off"
     if value {
       layoutPanel(expanded: true)
       panel.contentView?.layoutSubtreeIfNeeded()
@@ -648,7 +649,7 @@ private final class NotchHostingView: NSHostingView<ModifiedContent<NotchWidgets
     p.backgroundColor = .clear
     p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
     let view = NotchHostingView(
-      rootView: NotchWidgets(model: self, store: store, display: id).modifier(Appearance()))
+      rootView: NotchWidgets(model: self, store: store, display: id).modifier(GlassTheme()).modifier(Appearance()))
     view.hoverChanged = { [weak self] inside in self?.hover(inside, display: id) }
     view.sizingOptions = []
     p.contentView = view

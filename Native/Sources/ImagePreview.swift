@@ -25,10 +25,20 @@ struct PictureMetadata {
   var display: String { "\(width) × \(height) px · " + FileSummary.size(Int64(bytes)) }
 
   static func pngFromTIFF(_ data: Data) -> Data? {
-    let png = NSMutableData()
     guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-      CGImageSourceGetCount(source) == 1,
-      let destination = CGImageDestinationCreateWithData(
+          CGImageSourceGetCount(source) == 1 else { return nil }
+    return firstFramePNG(source)
+  }
+
+  static func firstFramePNG(_ data: Data) -> Data? {
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+          CGImageSourceGetCount(source) > 0 else { return nil }
+    return firstFramePNG(source)
+  }
+
+  private static func firstFramePNG(_ source: CGImageSource) -> Data? {
+    let png = NSMutableData()
+    guard let destination = CGImageDestinationCreateWithData(
         png, UTType.png.identifier as CFString, 1, nil)
     else { return nil }
     CGImageDestinationAddImageFromSource(destination, source, 0, nil)
@@ -91,35 +101,156 @@ struct PictureZoomControls: View {
   }
 }
 
-struct RemoteImagePreview: View {
-  let picture: NetworkPicture
+// A document-style window lets the preview resize independently of the history
+// window, including when opened from Quick Paste or Touch Notch.
+@MainActor final class PictureWindow: NSWindowController, NSWindowDelegate {
+  private static var current: PictureWindow?
+
+  static func initialFrame(in screen: CGRect) -> CGRect {
+    let width = min(screen.width, max(520, screen.width * 0.86))
+    let height = min(screen.height, max(340, screen.height * 0.88))
+    return CGRect(x: screen.midX - width / 2, y: screen.midY - height / 2,
+                  width: width, height: height).integral.intersection(screen)
+  }
+
+  static func show(item: Clip, store: Store, remote: NetworkPicture? = nil) {
+    let image: NSImage
+    let info: String
+    if let remote {
+      image = NSImage(cgImage: remote.thumbnail, size: .zero)
+      info = "\(remote.width) × \(remote.height) px · " + FileSummary.size(Int64(remote.size))
+    } else if let data = item.image, let original = NSImage(data: data) {
+      image = original
+      info = PictureMetadata(data)?.display ?? ""
+    } else {
+      store.showNotice(AppLanguage.text("image_not_found"))
+      return
+    }
+    let controller = current ?? PictureWindow()
+    current = controller
+    guard let window = controller.window else { return }
+    window.title = AppLanguage.text(remote == nil ? "image" : "image_link")
+    let viewer = PictureViewer(image: image, remote: remote, metadata: info,
+      caption: item.content == "Image" ? "" : item.content, note: item.note,
+      fullScreen: window.styleMask.contains(.fullScreen),
+      copy: { [weak store] in store?.copy(item) },
+      toggle: { [weak window] in window?.toggleFullScreen(nil) },
+      close: { [weak window] in window?.performClose(nil) })
+    let host = NSHostingView(rootView: viewer.modifier(Appearance()))
+    host.sizingOptions = []
+    window.contentView = host
+    NSApp.activate(ignoringOtherApps: true)
+    if window.isMiniaturized { window.deminiaturize(nil) }
+    window.makeKeyAndOrderFront(nil)
+  }
+
+  init() {
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 980, height: 680),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+    super.init(window: window)
+    window.delegate = self
+    window.isReleasedWhenClosed = false
+    window.collectionBehavior = [.fullScreenPrimary]
+    window.tabbingMode = .disallowed
+    window.contentMinSize = NSSize(width: 480, height: 300)
+    let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+    if let screen {
+      window.setFrame(Self.initialFrame(in: screen.visibleFrame), display: false)
+    }
+    window.setFrameAutosaveName("ClipFlowPictureViewer")
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  func windowWillClose(_ notification: Notification) {
+    if Self.current === self { Self.current = nil }
+  }
+}
+
+private struct PictureViewer: View {
+  let image: NSImage
+  let remote: NetworkPicture?
+  let metadata: String
+  let caption: String
+  let note: String
+  @State var fullScreen: Bool
   let copy: () -> Void
-  @Environment(\.dismiss) private var dismiss
+  let toggle: () -> Void
+  let close: () -> Void
+  @State private var full: NSImage?
   @State private var zoom = 1.0
-  @State private var full: CGImage?
+  @State private var hoveringControls = false
+  @State private var details = false
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      HStack {
-        Label("image_link", systemImage: "photo").font(.headline)
-        Spacer()
-        Button("copy", action: copy)
-        Button("close") { dismiss() }.keyboardShortcut(.cancelAction)
+    VStack(spacing: 0) {
+      ZoomablePicture(image: full ?? image, zoom: $zoom)
+        .background(fullScreen ? Color.black : .clear)
+        .overlay(alignment: .bottom) {
+          if fullScreen {
+            Color.clear.frame(height: 64)
+              .overlay {
+                controls.frame(maxWidth: 660)
+                  .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                  .opacity(hoveringControls || details ? 1 : 0)
+                  .allowsHitTesting(hoveringControls || details)
+              }
+              .contentShape(.interaction, Rectangle())
+              .onHover { hoveringControls = $0 }
+          }
+        }
+      if !fullScreen {
+        Divider()
+        controls
       }
-      let image = full ?? picture.thumbnail
-      ZoomablePicture(image: NSImage(cgImage: image, size: .zero), zoom: $zoom)
-      HStack {
-        Text("\(picture.width) × \(picture.height) px · " + FileSummary.size(Int64(picture.size)))
-          .font(.caption).foregroundStyle(.secondary)
-        Spacer()
-        PictureZoomControls(zoom: $zoom)
+    }
+    .onExitCommand { if fullScreen { toggle() } else { close() } }
+    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { event in
+      if (event.object as? NSWindow)?.delegate is PictureWindow {
+        fullScreen = true
       }
-    }.padding(20).frame(width: 740, height: 550)
-      .task {
-        let rendered = await Task.detached(priority: .userInitiated) {
-          picture.previewImage()
-        }.value
-        if !Task.isCancelled { full = rendered }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { event in
+      if (event.object as? NSWindow)?.delegate is PictureWindow {
+        fullScreen = false
+        hoveringControls = false
       }
+    }
+    .task {
+      guard let remote else { return }
+      let rendered = await Task.detached(priority: .userInitiated) { remote.previewImage() }.value
+      if let rendered, !Task.isCancelled { full = NSImage(cgImage: rendered, size: .zero) }
+    }
+  }
+
+  private var controls: some View {
+    HStack(spacing: 12) {
+      ViewThatFits(in: .horizontal) {
+        Text(verbatim: metadata).font(.caption).foregroundStyle(.secondary).fixedSize()
+        EmptyView()
+      }
+      Spacer(minLength: 0)
+      PictureZoomControls(zoom: $zoom)
+      if !caption.isEmpty || !note.isEmpty {
+        Button("details", systemImage: "info.circle") { details.toggle() }
+          .labelStyle(.iconOnly).help("details")
+          .popover(isPresented: $details) {
+            ScrollView {
+              VStack(alignment: .leading, spacing: 10) {
+                if !caption.isEmpty { Text(verbatim: caption) }
+                if !note.isEmpty {
+                  Label("note", systemImage: "note.text").font(.headline)
+                  Text(verbatim: note)
+                }
+              }.textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            }.padding().frame(width: 380, height: 200)
+          }
+      }
+      Button("copy", systemImage: "doc.on.doc", action: copy)
+        .labelStyle(.iconOnly).help("copy")
+      Button(action: toggle) {
+        Image(systemName: fullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+      }.help("picture_fullscreen").accessibilityLabel(Text("picture_fullscreen"))
+    }.padding(.horizontal, 14).padding(.vertical, 10)
   }
 }

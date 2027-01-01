@@ -102,6 +102,7 @@ struct NotchWidgets: View {
   }
   private var physicalNotchWidth: CGFloat { model.physicalNotchWidth(on: screen) }
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.clipboardGlass) private var appearance
   @AppStorage("notchGlass") private var glass = false
   @AppStorage("notchTransparency") private var transparency = 72.0
   @Environment(\.accessibilityReduceTransparency) private var opaque
@@ -156,6 +157,11 @@ struct NotchWidgets: View {
             NotchGlassTint(base: base, amount: amount)
           }.allowsHitTesting(false).transition(.identity)
         } else { base.transition(.identity) }
+        if expanded && appearance.scene != .none {
+          AmbientBackdrop(notch: true)
+            .mask(LinearGradient(colors: [.clear, .white.opacity(0.6), .white],
+                                 startPoint: .top, endPoint: .bottom))
+        }
       }
       .overlay {
         if !reduceMotion {
@@ -178,6 +184,7 @@ struct NotchWidgets: View {
       .animation(reduceMotion ? nil : .spring(duration: 0.44, bounce: 0.18), value: model.timerFinished)
       .environment(\.colorScheme, backgroundScheme)
       .mask(reveal)
+      .waterBounce(expanded, enabled: appearance.motion == .spring, amount: 0.035, anchor: .top)
       .contentShape(reveal)
       .position(x: viewport.size.width / 2, y: full.height / 2)
     }
@@ -208,7 +215,7 @@ struct NotchWidgets: View {
               if tab == .ai { model.quickChat.focusRequested = true }
               guard selected != tab else { return }
               previousTab = selected
-              withAnimation(reduceMotion ? nil : .spring(duration: 0.34, bounce: 0.12)) {
+              withAnimation(reduceMotion ? nil : appearance.animation) {
                 model.tab = tab
               }
             } label: {
@@ -666,12 +673,14 @@ struct NotchReveal: Shape {
 }
 
 struct NotchPress: ButtonStyle {
+  @Environment(\.clipboardGlass) private var style
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .opacity(configuration.isPressed ? 0.76 : 1)
-      .scaleEffect(configuration.isPressed && !reduceMotion ? 0.91 : 1)
-      .animation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.28), value: configuration.isPressed)
+      .scaleEffect(configuration.isPressed && !reduceMotion && style.motion != .off ? 0.91 : 1)
+      .waterBounce(!configuration.isPressed, enabled: style.motion == .spring, amount: 0.14)
+      .animation(reduceMotion ? nil : style.animation, value: configuration.isPressed)
   }
 }
 
@@ -972,7 +981,7 @@ struct NotchChat: View {
               .transition(reduced ? .identity : .opacity.combined(with: .offset(y: 7)))
             if let page = chat.pages[turn.id] {
               ForEach(page.ids, id: \.self) { id in
-                if let item = store.library.clips.first(where: { $0.id == id && $0.agentEligible }) {
+                if let item = store.publicLibrary.clips.first(where: { $0.id == id && $0.agentEligible }) {
                   if page.extracted == true {
                     ForEach(AgentEvidence.links(item), id: \.self) { link in
                       result(Clip(content: link, kind: "url"))

@@ -8,11 +8,26 @@ import UniformTypeIdentifiers
 @MainActor final class Store: ObservableObject {
   private static let pasteLog = Logger(subsystem: "com.clipflow.native", category: "QuickPaste")
   @Published private(set) var library = Library() {
-    didSet {
-      historyRevision &+= 1
-      historyIndex = HistoryIndex(library.clips)
-      historyFilters.removeAll(keepingCapacity: true)
+    didSet { rebuildHistory() }
+  }
+  @Published var lockRequest: LockRequest?
+  @Published var unlockedFolder: String? {
+    didSet { rebuildHistory() }
+  }
+  private(set) var publicLibrary = Library()
+  private var historyClips: [Clip] = []
+  private func rebuildHistory() {
+    historyRevision &+= 1
+    publicLibrary = library.excludingProtected()
+    historyClips = publicLibrary.clips
+    if let name = unlockedFolder, library.protection(name) != nil {
+      historyClips = library.clips.filter { clip in
+        clip.folders.contains(name) || !clip.folders.contains { library.protection($0) != nil }
+      }
     }
+    historyIndex = HistoryIndex(historyClips)
+    if let review = pasteReview, !review.isCurrent { review.close() }
+    historyFilters.removeAll(keepingCapacity: true)
   }
   private(set) var historyRevision = 0
   private var historyIndex = HistoryIndex()
@@ -20,7 +35,7 @@ import UniformTypeIdentifiers
   var historySources: [String] { historyIndex.sources }
 
   func historyItem(_ id: String) -> Clip? {
-    historyIndex.position(of: id).map { library.clips[$0] }
+    historyIndex.position(of: id).map { historyClips[$0] }
   }
 
   func historyCount(in folder: String) -> Int {
@@ -28,9 +43,14 @@ import UniformTypeIdentifiers
   }
 
   func filteredHistory(_ filter: QuickFilter) -> [Clip] {
-    if filter == QuickFilter() { return library.clips }
+    if filter == QuickFilter() { return publicLibrary.clips }
     if let cached = historyFilters[filter] { return cached }
-    let result = historyIndex.clips(matching: filter, in: library.clips)
+    let result: [Clip]
+    if let name = unlockedFolder, filter.section != .folder(name) {
+      result = publicLibrary.clips.filter(filter.permits)
+    } else {
+      result = historyIndex.clips(matching: filter, in: historyClips)
+    }
     if historyFilters.count >= 8 { historyFilters.removeAll(keepingCapacity: true) }
     historyFilters[filter] = result
     return result
@@ -38,7 +58,8 @@ import UniformTypeIdentifiers
 
   func historyResults(for request: QuickSearchRequest, search: QuickSearchResults) -> [Clip] {
     if request.query.isEmpty { return filteredHistory(request.filter) }
-    return search.displayed(for: request, in: library.clips)
+    guard request.revision == historyRevision else { return [] }
+    return search.displayed(for: request, in: publicLibrary.clips)
   }
   @Published var message: String? {
     didSet { pastePermissionNeeded = false }
@@ -79,7 +100,9 @@ import UniformTypeIdentifiers
   @Published var selected: String?
   @Published var typeFilters = Set<String>()
   @Published var filter = "All"
-  @Published var folder: String?
+  @Published var folder: String? {
+    didSet { if folder != unlockedFolder { relock() } }
+  }
   @Published var monitoring = UserDefaults.standard.bool(forKey: "monitoring") {
     didSet {
       UserDefaults.standard.set(monitoring, forKey: "monitoring")
@@ -92,6 +115,7 @@ import UniformTypeIdentifiers
   private var change = 0
   private var timer: Timer?
   let sharing: Sharing
+  let mcp = MCPService()
   let keys = Shortcuts()
   @Published var focusSearch = false
   private let storage: Storage
@@ -135,6 +159,7 @@ import UniformTypeIdentifiers
       Task { @MainActor in self?.poll() }
     }
     self.sharing.restart()
+    if UserDefaults.standard.bool(forKey: "clipboardMCP") { mcp.setEnabled(true, store: self) }
     keys.install(self)
     if !keys.error.isEmpty { message = keys.error }
   }
@@ -310,8 +335,10 @@ import UniformTypeIdentifiers
     }
     return true
   }
-  private func pasteboardObjects(_ item: Clip) -> [NSPasteboardWriting]? {
-    let objects: [NSPasteboardWriting]
+  private func pasteboardObjects(
+    _ item: Clip, attachment: Bool = false, fileURLsOnly: Bool = false
+  ) -> [NSPasteboardItem]? {
+    let objects: [NSPasteboardItem]
     if item.kind == "image" || item.image != nil {
       guard let bytes = item.image, let metadata = PictureMetadata(bytes),
         let image = NSImage(data: bytes)
@@ -320,6 +347,15 @@ import UniformTypeIdentifiers
         return nil
       }
       let payload = NSPasteboardItem()
+      if attachment {
+        guard let type = metadata.type, let url = try? ClipboardDrag.temporaryImage(bytes, type: type),
+              payload.setString(url.absoluteString, forType: .fileURL) else {
+          message = AppLanguage.text("copy_failed")
+          return nil
+        }
+        // Some chat clients stop at the first bitmap and discard all remaining files.
+        if fileURLsOnly { return [payload] }
+      }
       var wroteImage = false
       if metadata.type == .png {
         wroteImage = payload.setData(bytes, forType: .png)
@@ -333,7 +369,7 @@ import UniformTypeIdentifiers
         message = AppLanguage.text("copy_failed")
         return nil
       }
-      if item.content != "Image",
+      if !attachment, item.content != "Image",
         !item.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       {
         guard payload.setString(item.content, forType: .string) else {
@@ -347,7 +383,7 @@ import UniformTypeIdentifiers
       for file in files {
         let payload = NSPasteboardItem()
         guard payload.setString(file.absoluteString, forType: .fileURL),
-          !payloads.isEmpty || payload.setString(item.content, forType: .string)
+          attachment || !payloads.isEmpty || payload.setString(item.content, forType: .string)
         else {
           message = AppLanguage.text("copy_failed")
           return nil
@@ -355,6 +391,9 @@ import UniformTypeIdentifiers
         payloads.append(payload)
       }
       objects = payloads
+    } else if attachment {
+      message = AppLanguage.text("preview_file_missing")
+      return nil
     } else {
       let value = NSPasteboardItem()
       guard value.setString(item.content, forType: .string) else {
@@ -371,28 +410,157 @@ import UniformTypeIdentifiers
     return writeObjects(objects)
   }
 
-  @discardableResult func transferSelection(_ items: [Clip], paste: Bool) -> Bool {
-    guard !items.isEmpty else { return false }
-    let target = pasteTarget
-    var objects: [NSPasteboardWriting] = []
-    var lines = [String]()
-    func flushText() -> Bool {
-      guard !lines.isEmpty else { return true }
-      let text = Clip(content: lines.joined(separator: "\n"), kind: "text")
-      guard let payload = pasteboardObjects(text) else { return false }
-      objects += payload
-      lines.removeAll()
-      return true
+  func attachmentPayloads(
+    for selection: ClipboardSelection, mode: ClipboardSelection.Mode
+  ) -> [NSPasteboardItem]? {
+    guard mode != .text else { return [] }
+    var attachments = [NSPasteboardItem]()
+    for item in selection.attachments {
+      guard let payload = pasteboardObjects(item, attachment: true,
+        fileURLsOnly: selection.attachments.count > 1 || mode == .combined) else { return nil }
+      attachments += payload
     }
-    for item in items {
-      if item.image != nil || item.kind == "image" || item.kind == "file" {
-        guard flushText(), let payload = pasteboardObjects(item) else { return false }
-        objects += payload
-      } else {
-        lines.append(item.content)
+    return attachments
+  }
+
+  var pasteReview: PasteReview?
+
+  @discardableResult func reviewPaste(_ items: [Clip], mode: ClipboardSelection.Mode? = nil,
+                                    editor: ChatEditor? = nil) -> Bool {
+    guard !items.isEmpty, items.allSatisfy({ historyItem($0.id) == $0 }) else { return false }
+    pasteReview?.close()
+    pendingPaste?.cancel()
+    panel?.orderOut(nil)
+    if Notch.shared.expanded { Notch.shared.expand(false) }
+    let review = PasteReview(store: self, items: items, target: editor?.app ?? pasteTarget,
+                             mode: mode, editor: editor)
+    pasteReview = review
+    review.present()
+    return true
+  }
+
+  func pasteDrop(_ group: [Clip], into editor: ChatEditor) {
+    reviewPaste(group, mode: .chat, editor: editor)
+  }
+
+  func submitReview(_ review: PasteReview, items: [Clip], copyOnly: Bool) {
+    guard pasteReview === review, review.isCurrent, !items.isEmpty else { return }
+    if copyOnly {
+      if transferSelection(items, paste: false) { review.close() }
+      else { review.error = "copy_failed" }
+      return
+    }
+    guard let target = review.target, !target.isTerminated,
+          target.processIdentifier != getpid(), board.name == NSPasteboard.general.name
+    else { review.error = "paste_destination_missing"; return }
+    guard PastePermissions.current.method(scopedAccess: PastePermissions.supportsScopedAccess) != nil
+    else { review.error = "paste_permissions_missing"; return }
+    let selection = ClipboardSelection(items)
+    guard let files = attachmentPayloads(for: selection, mode: .chat) else {
+      review.error = "preview_file_missing"
+      return
+    }
+    let pid = target.processIdentifier
+    let revision = board.changeCount
+    let previous = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    review.begin(items)
+    pendingPaste?.cancel()
+    pendingPaste = Task { [weak self, weak review] in
+      guard let self, let review else { return }
+      defer { review.finish() }
+      guard !Task.isCancelled, target.isActive || target.activate(options: []) else { return }
+      var ready = false
+      await PasteActivation.afterActivation {
+        guard self.board.changeCount == revision, !target.isTerminated else { return .cancel }
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        if target.isActive && front == pid { return .ready }
+        return front == nil || front == previous ? .waiting : .cancel
+      } paste: { ready = true }
+      guard ready, !Task.isCancelled, review.editor?.focus() ?? true else { return }
+      let focus = review.editor?.element ?? Self.focusedElement(pid)
+      @MainActor func valid(_ expected: Int) -> Bool {
+        guard !Task.isCancelled, self.pasteReview === review, review.isCurrent,
+              !IsSecureEventInputEnabled(), !target.isTerminated,
+              !(self.policy.windows && HistoryPolicy.isSensitiveContext(target, checkingPasteTarget: true))
+        else { return false }
+        if let focus {
+          guard let current = Self.focusedElement(pid), CFEqual(current, focus) else { return false }
+        }
+        return PasteAttempt.canContinue(expected: expected, actual: self.board.changeCount,
+          active: target.isActive && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid)
+      }
+      await self.deliverReview(review, revision: revision, attachments: files, valid: valid) {
+        guard let method = self.pasteMethod() else { return false }
+        return self.postPaste(target, method: method, revision: self.change)
       }
     }
-    guard flushText(), writeObjects(objects) else { return false }
+  }
+
+  // Dispatch only the reviewed payload. Keep the revision of our own write across the
+  // suspension so a copy from another application always wins.
+  func deliverReview(_ review: PasteReview, revision: Int, attachments: [NSPasteboardItem],
+                     delay: Duration = .milliseconds(400),
+                     valid: @MainActor (Int) -> Bool, dispatch: @MainActor () -> Bool) async {
+    guard let selection = review.attempt?.selection,
+          selection.attachments.isEmpty == attachments.isEmpty else { return }
+    var expected = revision
+    if let text = selection.text {
+      guard !Task.isCancelled, valid(expected), board.changeCount == expected,
+            writeClipboard(Clip(content: text, kind: "text")), dispatch() else { return }
+      expected = change
+      review.attempt?.sentText = true
+      if !attachments.isEmpty {
+        do { try await Task.sleep(for: delay) } catch { return }
+      }
+    }
+    if !attachments.isEmpty {
+      guard !Task.isCancelled, PasteAttempt.filesAvailable(selection.attachments),
+            valid(expected), board.changeCount == expected,
+            writeObjects(attachments), dispatch() else { return }
+      review.attempt?.sentFiles = true
+    }
+  }
+
+  func dismissReview(_ review: PasteReview) {
+    guard pasteReview === review else { return }
+    if review.sending { pendingPaste?.cancel() }
+    pasteReview = nil
+  }
+
+  private func pasteChat(_ selection: ClipboardSelection, attachments: [NSPasteboardItem],
+                         to target: NSRunningApplication?, requiredFocus: AXUIElement? = nil) -> Bool {
+    guard !attachments.isEmpty, let text = selection.text,
+          writeClipboard(Clip(content: text, kind: "text")) else { return false }
+    sendPaste(to: target, followUp: attachments, requiredFocus: requiredFocus)
+    return true
+  }
+
+  @discardableResult func transferSelection(
+    _ items: [Clip], paste: Bool, chat: Bool = false, attachmentsOnly: Bool = false
+  ) -> Bool {
+    guard let first = items.first else { return false }
+    let target = pasteTarget
+    if items.count == 1 && !attachmentsOnly {
+      guard writeClipboard(first) else { return false }
+    } else {
+      let selection = ClipboardSelection(items)
+      let mode = selection.mode(paste: paste, bundle: target?.bundleIdentifier,
+                                name: target?.localizedName, chat: chat)
+      guard let attachments = attachmentPayloads(for: selection, mode: mode) else { return false }
+      switch mode {
+      case .chat:
+        return pasteChat(selection, attachments: attachments, to: target)
+      case .text:
+        guard let text = selection.text, writeClipboard(Clip(content: text, kind: "text")) else { return false }
+      case .combined, .files:
+        // Finder requires a file URL on every item. Offer the complete string
+        // once, as an alternate representation, never a list of local paths.
+        if mode == .combined, let text = selection.text {
+          guard attachments.first?.setString(text, forType: .string) == true else { return false }
+        }
+        guard !attachments.isEmpty, writeObjects(attachments) else { return false }
+      }
+    }
     if paste { sendPaste(to: target) }
     else { showNotice(AppLanguage.text("copied")) }
     return true
@@ -505,7 +673,8 @@ import UniformTypeIdentifiers
     pastePermissionNeeded = permissionNeeded
   }
 
-  private func sendPaste(to target: NSRunningApplication?) {
+  private func sendPaste(to target: NSRunningApplication?, followUp: [NSPasteboardItem] = [],
+                         requiredFocus: AXUIElement? = nil) {
     pendingPaste?.cancel()
     let revision = board.changeCount
     guard board.name == NSPasteboard.general.name else { return }
@@ -530,7 +699,12 @@ import UniformTypeIdentifiers
           return .cancel
         }
         let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        if target.isActive && frontPID == targetPID { return .ready }
+        if target.isActive && frontPID == targetPID {
+          if let requiredFocus {
+            guard let focus = Self.focusedElement(targetPID), CFEqual(focus, requiredFocus) else { return .waiting }
+          }
+          return .ready
+        }
         return frontPID == nil || frontPID == currentPID ? .waiting : .cancel
       } paste: {
         guard let self, self.board.changeCount == revision, target.isActive else { return }
@@ -539,43 +713,79 @@ import UniformTypeIdentifiers
           self.reportPasteFallback("paste_protected_destination")
           return
         }
-        switch currentMethod {
-        case .menu:
-          switch PasteMenu.perform(in: targetPID, while: {
-            self.board.changeCount == revision
-              && NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPID
-          }) {
-          case .success: break
-          case .cancelled: break
-          case .permissionDenied:
-            let permissions = PastePermissions.current
-            let targetID = target.bundleIdentifier ?? "unknown"
-            Self.pasteLog.error("macOS denied AX Paste for \(targetID, privacy: .public). Accessibility: \(permissions.accessibility), all apps: \(permissions.systemWideAccessibility), keyboard posting: \(permissions.keyboardEvents).")
-            self.reportPasteFallback("paste_target_permission_missing", permissionNeeded: true)
-          case .unavailable:
-            self.reportPasteFallback("paste_menu_unavailable")
+        let focus = followUp.isEmpty ? nil : Self.focusedElement(targetPID)
+        if let requiredFocus {
+          guard let focus, CFEqual(focus, requiredFocus) else { return }
+        }
+        guard self.postPaste(target, method: currentMethod, revision: revision) else { return }
+        guard !followUp.isEmpty else { return }
+        // Let the editor consume the string before offering the attachments.
+        // Never reactivate an app the user switched away from.
+        self.pendingPaste = Task { [weak self] in
+          do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+          guard let self, self.board.changeCount == revision, target.isActive, !target.isTerminated,
+                NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPID,
+                !IsSecureEventInputEnabled() else { return }
+          if let focus {
+            guard let current = Self.focusedElement(targetPID), CFEqual(current, focus) else { return }
           }
-        case .keyboard:
-          guard self.board.changeCount == revision,
-            NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPID
-          else { return }
-          guard let down = CGEvent(
-            keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
-            let up = CGEvent(
-              keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false)
-          else {
-            self.reportPasteFallback("paste_keyboard_unavailable")
-            return
-          }
-          down.flags = .maskCommand
-          up.flags = .maskCommand
-          down.postToPid(targetPID)
-          up.postToPid(targetPID)
+          guard self.board.changeCount == revision, target.isActive, self.writeObjects(followUp) else { return }
+          self.sendPaste(to: target, requiredFocus: requiredFocus)
         }
       } timedOut: {
         self?.reportPasteFallback("paste_destination_inactive")
       }
     }
+  }
+
+  private func postPaste(_ target: NSRunningApplication, method: PastePermissions.Method, revision: Int) -> Bool {
+    let targetPID = target.processIdentifier
+    switch method {
+    case .menu:
+      switch PasteMenu.perform(in: targetPID, while: {
+        self.board.changeCount == revision
+          && NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPID
+      }) {
+      case .success: break
+      case .cancelled: return false
+      case .permissionDenied:
+        let permissions = PastePermissions.current
+        let targetID = target.bundleIdentifier ?? "unknown"
+        Self.pasteLog.error("macOS denied AX Paste for \(targetID, privacy: .public). Accessibility: \(permissions.accessibility), all apps: \(permissions.systemWideAccessibility), keyboard posting: \(permissions.keyboardEvents).")
+        self.reportPasteFallback("paste_target_permission_missing", permissionNeeded: true)
+        return false
+      case .unavailable:
+        self.reportPasteFallback("paste_menu_unavailable")
+        return false
+      }
+    case .keyboard:
+      guard self.board.changeCount == revision,
+        NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPID
+      else { return false }
+      guard let down = CGEvent(
+        keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
+        let up = CGEvent(
+          keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false)
+      else {
+        self.reportPasteFallback("paste_keyboard_unavailable")
+        return false
+      }
+      down.flags = .maskCommand
+      up.flags = .maskCommand
+      down.postToPid(targetPID)
+      up.postToPid(targetPID)
+    }
+    return true
+  }
+
+  private static func focusedElement(_ pid: pid_t) -> AXUIElement? {
+    guard AXIsProcessTrusted() || PastePermissions.supportsScopedAccess else { return nil }
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 0.2)
+    var result: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &result) == .success,
+          let result, CFGetTypeID(result) == AXUIElementGetTypeID() else { return nil }
+    return (result as! AXUIElement)
   }
 
   private func pasteMethod() -> PastePermissions.Method? {

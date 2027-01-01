@@ -107,3 +107,21 @@ Bản build cục bộ nằm ở .build/Build/Products/Release/ClipFlow.app. D�
 Trên macOS 27.3 trở lên, mở Tổng quan → Quyền hệ thống → Mở Cài đặt hệ thống từ bản ClipFlow đang chạy. Bấm **+**, chọn ClipFlow trong danh sách ứng dụng vừa yêu cầu quyền rồi chọn **Ghi đè biện pháp bảo vệ hệ thống** để dùng Quick Paste trong mọi ứng dụng. Nếu cấp quyền cho một bản ký ad hoc, macOS có thể yêu cầu cấp lại quyền sau khi build hoặc cập nhật. Khi kiểm thử qua nhiều bản build, dùng cùng một danh tính ký mã với tùy chọn `CODE_SIGN_IDENTITY` của `xcodebuild`.
 
 Gói ZIP cục bộ nằm ở `.build/distribution/clipflow-macos-swift.zip`. Script kiểm tra chữ ký, hai kiến trúc và in SHA-256 của gói.
+
+## Khóa bảng và chọn nhiều
+
+- Mở menu … của bảng, chọn **Khóa bảng**, nhập hai lần mật khẩu riêng (tối thiểu 6 ký tự) và tùy chọn Touch ID. Để đổi mật khẩu, xác thực để gỡ khóa rồi đặt lại. Bảng tự khóa khi rời bảng hoặc chuyển ứng dụng.
+- Khóa là giới hạn truy cập trong giao diện trên máy này. Dữ liệu lịch sử vẫn lưu theo định dạng thường. Dùng Vault nếu cần mã hóa dữ liệu trên đĩa. Các mục trong bảng được bảo vệ không xuất hiện trong lịch sử chung, AI, MCP, bản sao lưu mới hay đồng bộ LAN gửi đi. Bản sao cũ không bị thu hồi. Nếu một mục thuộc nhiều bảng có khóa, mở bất kỳ bảng có khóa chứa mục đó sẽ cho phép xem mục.
+- Trong cửa sổ Control-V hoặc Touch Notch, nhấn biểu tượng chọn nhiều rồi chọn các thẻ. Shift chọn một khoảng. Chọn sao chép, dán hoặc kéo từ một thẻ đã chọn. Các thẻ được gửi theo thứ tự hiển thị. Các đoạn văn bản được nối bằng xuống dòng, kể cả khi xen giữa là ảnh hoặc tệp. Việc nhận nhiều tệp hoặc ảnh tùy ứng dụng đích.
+
+## Dán chữ kèm ảnh và tệp vào ô chat
+
+Đặt con trỏ trong ô chat, nhấn Control-V, chọn nhiều mục rồi nhấn Enter hoặc **Dán tất cả**. Khi nhận diện Zalo, Telegram, ChatGPT hoặc Codex, ClipFlow dán văn bản trước và dán nhóm tệp sau khoảng 0,4 giây. Giữ con trỏ trong cùng ô cho đến khi tệp xuất hiện. ClipFlow không nhấn gửi. Trong trình duyệt, dùng mũi tên cạnh nút dán và chọn **Dán vào chat**. Menu cũng cho phép chỉ dán chữ hoặc chỉ dán tệp.
+
+**Sao chép tất cả** đưa cả chuỗi văn bản và danh sách tệp vào clipboard. Khi kéo nhóm có cả chữ và tệp vào ô soạn tin nhắn, chờ viền sáng rồi thả. ClipFlow dùng quyền Trợ năng của macOS để nhận diện và đặt tiêu điểm đúng ô. ClipFlow dán chữ và đính kèm tệp như khi chọn **Dán tất cả**. Nếu không có viền sáng hoặc khi dùng ⌘V thủ công, ứng dụng đích quyết định nhận định dạng nào. Dùng **Dán vào chat** nếu ứng dụng chỉ nhận một định dạng.
+
+## MCP cục bộ
+
+Mở Cài đặt → Chia sẻ và bật MCP (mặc định tắt). Sao chép cấu hình JSON cho Claude Code hoặc Cursor, hoặc mục TOML cho Codex từ giao diện. Đường dẫn trỏ tới tệp thực thi ClipFlow trên máy. Giữ ClipFlow chạy và khởi động lại kết nối MCP sau khi thêm cấu hình.
+
+Công cụ chỉ đọc `search_clipboard` nhận `query` (1–256 ký tự) và `limit` (1–25, mặc định 10). Kết quả gồm đoạn văn bản khớp, loại và thời điểm. Tìm kiếm bỏ qua ảnh, tệp, Vault, các bảng có khóa và nội dung bị bộ lọc nhạy cảm phát hiện. Bộ lọc có thể bỏ sót bí mật. Khi bật, ứng dụng trong cùng phiên đăng nhập có thể gửi yêu cầu qua IPC cục bộ. ClipFlow không mở cổng mạng cho MCP. Công cụ AI có thể chuyển kết quả tới nhà cung cấp của nó. Tắt MCP để ngừng chia sẻ ngay.

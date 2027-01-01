@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import SwiftUI
 import XCTest
@@ -709,12 +710,99 @@ extension HistoryUITests {
     XCTAssertTrue(layers().allSatisfy { $0 == 1 })
   }
 
+  @MainActor func testSceneAnimationAndElasticity() throws {
+    XCTAssertEqual(WaterPulse.scale(0), CGSize(width: 1, height: 1))
+    for amount: CGFloat in [-0.1, 0.15] {
+      let scale = WaterPulse.scale(amount)
+      XCTAssertEqual(scale.width * scale.height, 1, accuracy: 0.001)
+      XCTAssertEqual(scale.height < 1, amount > 0)
+    }
+    XCTAssertEqual(GlassStyle().scene, .none)
+    for scene in AmbientTheme.allCases where scene != .none {
+      let style = GlassStyle(motion: .spring, scene: scene)
+      XCTAssertEqual(style.resolved(reduceTransparency: false, reduceMotion: true, increasedContrast: false).motion, .off)
+      XCTAssertEqual(style.resolved(reduceTransparency: true, reduceMotion: false, increasedContrast: false).scene, .none)
+      for language in AppLanguage.names.keys {
+        let key = "scene_" + scene.rawValue
+        XCTAssertNotEqual(AppLanguage.text(key, language: language), key)
+      }
+      if scene != .custom {
+        let movie = try XCTUnwrap(scene.url("mp4", custom: ""))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: movie.path))
+        XCTAssertNotNil(NSImage(contentsOf: try XCTUnwrap(scene.url("jpg", custom: ""))))
+      }
+    }
+    XCTAssertEqual(AmbientTheme.allCases.count, 10)
+    XCTAssertNil(AmbientTheme.custom.url("mp4", custom: "../invalid"))
+  }
+
+  @MainActor func testVideoThemes() async throws {
+    for scene in AmbientTheme.allCases where scene != .none && scene != .custom {
+      let asset = AVURLAsset(url: try XCTUnwrap(scene.url("mp4", custom: "")))
+      let tracks = try await asset.load(.tracks)
+      XCTAssertEqual(tracks.count, 1)
+      let track = try XCTUnwrap(tracks.first)
+      XCTAssertEqual(track.mediaType, .video)
+      let fps = try await track.load(.nominalFrameRate)
+      XCTAssertEqual(fps, 24, accuracy: 0.01)
+      let size = try await track.load(.naturalSize)
+      XCTAssertEqual(size, CGSize(width: 1280, height: 720))
+      let generator = AVAssetImageGenerator(asset: asset)
+      let frame = try await generator.image(at: CMTime(seconds: 1, preferredTimescale: 24))
+      XCTAssertEqual(frame.image.width, 1280)
+    }
+  }
+
+  @MainActor func testWallpaperImportAndPlayback() async throws {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let source = try XCTUnwrap(AmbientTheme.city.url("mp4", custom: ""))
+    let id = try await WallpaperImport.convert(source, into: directory)
+    let url = directory.appending(path: id + ".mp4")
+    XCTAssertNotNil(NSImage(contentsOf: directory.appending(path: id + ".jpg")))
+    let asset = AVURLAsset(url: url)
+    let tracks = try await asset.load(.tracks)
+    XCTAssertEqual(tracks.map(\.mediaType), [.video])
+    let view = WallpaperView()
+    view.configure(url: url, rate: 0.75, blur: 2)
+    XCTAssertNil(view.session)
+    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 320, height: 180),
+                        styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+    let second = WallpaperView()
+    second.configure(url: url, rate: 0.75, blur: 0)
+    let stack = NSStackView(views: [view, second])
+    stack.distribution = .fillEqually
+    panel.contentView = stack
+    panel.orderFrontRegardless()
+    defer { panel.orderOut(nil) }
+    for _ in 0..<30 {
+      if let player = view.session?.player, player.currentTime().seconds > 0.5 { break }
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    let session = try XCTUnwrap(view.session)
+    XCTAssertTrue(session === second.session)
+    for surface in [view, second] {
+      let layer = try XCTUnwrap(surface.layer?.sublayers?.compactMap { $0 as? AVPlayerLayer }.first)
+      XCTAssertTrue(layer.isReadyForDisplay)
+    }
+    second.isHidden = true
+    XCTAssertNil(second.session)
+    XCTAssertNotNil(view.session)
+    XCTAssertTrue(session.player.isMuted)
+    XCTAssertEqual(session.player.rate, 0.75)
+    XCTAssertGreaterThan(session.player.currentTime().seconds, 0)
+    panel.orderOut(nil)
+    try await Task.sleep(for: .milliseconds(350))
+    XCTAssertNil(view.session)
+  }
+
   @MainActor func testGlassLayouts() async throws {
     try await checkGlassLayout(transparency: 0.72)
     try await checkGlassLayout(transparency: 1)
+    try await checkGlassLayout(transparency: 0.72, scene: .cosmos)
   }
 
-  @MainActor private func checkGlassLayout(transparency: Double) async throws {
+  @MainActor private func checkGlassLayout(transparency: Double, scene: AmbientTheme = .none) async throws {
     let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
     let board = NSPasteboard.withUniqueName()
     defer {
@@ -722,18 +810,21 @@ extension HistoryUITests {
       try? FileManager.default.removeItem(at: root)
     }
     let store = Store(storage: Storage(directory: root), board: board)
+    let link = Clip(content: "https://example.invalid/test", kind: "url", source: "Browser")
+    let swatch = Clip(content: "#3254FA", kind: "color", source: "Design")
     let sample = Clip(content: "Danh sách công việc\n• Kiểm tra giao diện\n• Xem lại lịch hẹn", kind: "text", source: "Notes")
     XCTAssertTrue(store.update {
       $0.clips = [sample, Clip(content: "let theme = Color.indigo", kind: "code", source: "Xcode"),
-                  Clip(content: "#3254FA", kind: "color", source: "Design")]
+                  swatch, link]
     })
     store.selected = sample.id
-    let style = GlassStyle(mode: .liquid, transparency: transparency, colored: true)
+    let style = GlassStyle(mode: .liquid, transparency: transparency, colored: true, scene: scene, animateScene: false)
     for dark in [false, true] {
       for mini in [false, true] {
         let size = mini ? CGSize(width: 850, height: 282) : CGSize(width: 1000, height: 580)
         let window = NSPanel(contentRect: CGRect(origin: .zero, size: size),
-          styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+          styleMask: mini ? [.nonactivatingPanel, .borderless] : [.nonactivatingPanel, .titled, .fullSizeContentView],
+          backing: .buffered, defer: false)
         window.isOpaque = false
         window.backgroundColor = .clear
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -749,21 +840,32 @@ extension HistoryUITests {
         window.orderFrontRegardless()
         defer { window.orderOut(nil) }
         try await Task.sleep(for: .milliseconds(420))
-        XCTAssertEqual(view.bounds.size, size)
-        func activeBlurs(_ node: NSView) -> Int {
-          let children = node.subviews.reduce(0) { $0 + activeBlurs($1) }
+        XCTAssertEqual(view.bounds.width, size.width)
+        XCTAssertEqual(view.bounds.height - view.safeAreaInsets.top, size.height)
+        func activeBlurs(_ node: NSView) -> [NSVisualEffectView] {
+          let children = node.subviews.flatMap(activeBlurs)
           guard let effect = node as? NSVisualEffectView, effect.state == .active,
             effect.blendingMode == .behindWindow, effect.alphaValue == 1,
             !effect.isHiddenOrHasHiddenAncestor else { return children }
-          return children + 1
+          return children + [effect]
         }
-        XCTAssertGreaterThanOrEqual(activeBlurs(view), mini ? 1 : 3)
+        let blur = try XCTUnwrap(activeBlurs(view).first)
+        XCTAssertEqual(activeBlurs(view).count, 1)
+        if !mini {
+          // Changing between scrolling and fixed details must keep the same full-window backing.
+          for clip in [link, swatch, sample] {
+            store.selected = clip.id
+            try await Task.sleep(for: .milliseconds(160))
+            XCTAssertEqual(activeBlurs(view), [blur])
+            XCTAssertEqual(blur.convert(blur.bounds, to: view), view.bounds)
+          }
+        }
         let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: rep)
         let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
         let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
         attachment.lifetime = .keepAlways
-        attachment.name = "Glass-\(transparency)-\(mini ? "mini" : "main")-\(dark ? "dark" : "light")"
+        attachment.name = "Glass-\(scene.rawValue)-\(transparency)-\(mini ? "mini" : "main")-\(dark ? "dark" : "light")"
         add(attachment)
       }
     }
@@ -814,5 +916,325 @@ extension HistoryUITests {
         XCTAssertNotEqual(AppLanguage.text(group.title, language: language), group.title)
       }
     }
+  }
+}
+
+extension HistoryUITests {
+  @MainActor func testClipboardDragAttachments() async throws {
+    func provider(_ drag: ClipboardDrag) -> NSItemProvider {
+      let provider = NSItemProvider()
+      provider.register(drag)
+      return provider
+    }
+    func data(_ provider: NSItemProvider, _ type: String) async throws -> Data {
+      try await withCheckedThrowingContinuation { continuation in
+        _ = provider.loadDataRepresentation(forTypeIdentifier: type) { bytes, error in
+          if let bytes { continuation.resume(returning: bytes) }
+          else { continuation.resume(throwing: error ?? CocoaError(.fileReadUnknown)) }
+        }
+      }
+    }
+    // Read the same bytes as a native drop target that accepts file URLs only.
+    func droppedFile(_ raw: Data) throws -> URL {
+      let board = NSPasteboard.withUniqueName()
+      defer { board.releaseGlobally() }
+      let item = NSPasteboardItem()
+      XCTAssertTrue(item.setData(raw, forType: .fileURL))
+      XCTAssertTrue(board.writeObjects([item]))
+      let files = board.readObjects(forClasses: [NSURL.self],
+        options: [.urlReadingFileURLsOnly: true]) as? [URL]
+      return try XCTUnwrap(files?.first)
+    }
+    let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let files = ["Tài liệu #1.pdf", "two.txt"].map { root.appending(path: $0) }
+    for file in files { try Data([1,2,3]).write(to: file) }
+    let clip = Clip(content: files.map(\.path).joined(separator: "\n"), kind: "file")
+    let drags = ClipboardDrag.items(for: clip)
+    XCTAssertEqual(drags.count, 2)
+    XCTAssertEqual(Set(drags.map(\.dragID)).count, 2)
+    for (drag, file) in zip(drags, files) {
+      let source = provider(drag)
+      XCTAssertFalse(source.hasItemConformingToTypeIdentifier("public.plain-text"))
+      let bytes = try await data(source, "public.file-url")
+      let url = try droppedFile(bytes)
+      XCTAssertEqual(url.path, file.path)
+      let reference: ClipboardReference = try await withCheckedThrowingContinuation { continuation in
+        _ = source.loadTransferable(type: ClipboardReference.self) { continuation.resume(with: $0) }
+      }
+      XCTAssertEqual(reference.payload, ClipboardDrag.payload(for: clip))
+    }
+    let bitmap = try XCTUnwrap(NSBitmapImageRep(
+      bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 7, bitsPerSample: 8, samplesPerPixel: 4,
+      hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+    for format in [NSBitmapImageRep.FileType.png, .tiff] {
+      let bytes = try XCTUnwrap(bitmap.representation(using: format, properties: [:]))
+      let image = Clip(content: "Image", kind: "image", image: bytes)
+      let source = provider(try XCTUnwrap(ClipboardDrag.items(for: image).first))
+      let raw = try await data(source, "public.file-url")
+      let file = try droppedFile(raw)
+      defer { try? FileManager.default.removeItem(at: file) }
+      let png = try await data(source, "public.png")
+      XCTAssertEqual(file.pathExtension, "png")
+      XCTAssertEqual(try Data(contentsOf: file), png)
+      XCTAssertEqual(PictureMetadata(png)?.height, 7)
+      XCTAssertFalse(source.hasItemConformingToTypeIdentifier("public.plain-text"))
+    }
+    let text = Clip(content: "Xin chào", kind: "text")
+    let source = provider(try XCTUnwrap(ClipboardDrag.items(for: text).first))
+    let raw = try await data(source, "public.utf8-plain-text")
+    XCTAssertEqual(String(decoding: raw, as: UTF8.self), text.content)
+    XCTAssertFalse(source.hasItemConformingToTypeIdentifier("public.file-url"))
+  }
+}
+
+extension HistoryUITests {
+  func testMissingAttachmentsNeverExportPathsOrImageLabels() async throws {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let file = directory.appending(path: "lost.txt")
+    try Data([1]).write(to: file)
+    let clip = Clip(content: file.path + "\n" + directory.appending(path: "missing").path, kind: "file")
+    let first = ClipboardDrag.items(for: clip)
+    XCTAssertEqual(first.map(\.file), [file])
+    try FileManager.default.removeItem(at: file)
+    do {
+      _ = try await first[0].attachmentURL()
+      XCTFail("An attachment deleted during a drag must not be exported")
+    } catch { XCTAssertEqual((error as NSError).code, NSFileReadNoSuchFileError) }
+
+    for item in [clip, Clip(content: "Image", kind: "image", image: Data([1,2,3]))] {
+      let drag = try XCTUnwrap(ClipboardDrag.items(for: item).first)
+      let provider = NSItemProvider()
+      provider.register(drag)
+      XCTAssertTrue(provider.hasItemConformingToTypeIdentifier(ClipboardReference.type.identifier))
+      for type in ["public.file-url", "public.png", "public.plain-text"] {
+        XCTAssertFalse(provider.hasItemConformingToTypeIdentifier(type))
+      }
+    }
+  }
+
+  func testAnimatedImageRetainsFramesAndReusesTemporaryFile() async throws {
+    let gif = NSMutableData()
+    let destination = try XCTUnwrap(CGImageDestinationCreateWithData(gif, "com.compuserve.gif" as CFString, 2, nil))
+    let context = try XCTUnwrap(CGContext(data: nil, width: 12, height: 8, bitsPerComponent: 8,
+      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    for level: CGFloat in [0.1, 0.9] {
+      context.setFillColor(red: level, green: 0, blue: 0, alpha: 1)
+      context.fill(CGRect(x: 0, y: 0, width: 12, height: 8))
+      CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), nil)
+    }
+    XCTAssertTrue(CGImageDestinationFinalize(destination))
+    let bytes = gif as Data
+    let clip = Clip(content: "Image", kind: "image", image: bytes)
+    let drag = try XCTUnwrap(ClipboardDrag.items(for: clip).first)
+    async let first = drag.attachmentURL()
+    async let second = drag.attachmentURL()
+    let (a, b) = try await (first, second)
+    defer { try? FileManager.default.removeItem(at: a); try? FileManager.default.removeItem(at: b) }
+    XCTAssertEqual(a, b)
+    XCTAssertEqual(a.pathExtension, "gif")
+    XCTAssertEqual(try Data(contentsOf: a), bytes)
+    let provider = NSItemProvider()
+    provider.register(drag)
+    let preview: Data = try await withCheckedThrowingContinuation { continuation in
+      _ = provider.loadDataRepresentation(forTypeIdentifier: "public.png") { png, error in
+        if let png { continuation.resume(returning: png) }
+        else { continuation.resume(throwing: error ?? CocoaError(.fileReadUnknown)) }
+      }
+    }
+    XCTAssertEqual(PictureMetadata(preview)?.width, 12)
+    XCTAssertEqual(PictureMetadata(preview)?.type?.identifier, "public.png")
+    XCTAssertNil(PictureMetadata.pngFromTIFF(bytes))
+  }
+}
+
+final class CollectionAccessTests: XCTestCase {
+  @MainActor func testSeparatePasswordsPersistenceAndRelock() throws {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally(); try? FileManager.default.removeItem(at: directory) }
+    let storage = Storage(directory: directory)
+    let store = Store(storage: storage, board: board)
+    let first = try CollectionLock(password: "alpha1", touchID: false)
+    let second = try CollectionLock(password: "second2", touchID: true)
+    XCTAssertTrue(first.accepts("alpha1"))
+    XCTAssertFalse(second.accepts("alpha1"))
+    var a = Clip(content: "test alpha", kind: "text")
+    a.folders = ["A", "Public"]
+    a.pinned = true
+    var b = Clip(content: "test beta", kind: "text")
+    b.folders = ["B"]
+    let c = Clip(content: "test public", kind: "text")
+    XCTAssertTrue(store.update {
+      $0.folders = ["A", "B", "Public"]
+      $0.clips = [a, b, c]
+      $0.collectionLocks = [$0.folderID("A"): first, $0.folderID("B"): second]
+    })
+    XCTAssertEqual(try storage.load().protection("B"), second)
+    XCTAssertFalse(store.deleteCollection("A"))
+    XCTAssertEqual(store.visible, [c])
+    XCTAssertNil(store.historyItem(a.id))
+    XCTAssertTrue(store.filteredHistory(.init(section: .pinned)).isEmpty)
+    store.folder = "A"
+    store.unlockedFolder = "A"
+    XCTAssertEqual(store.visible, [a])
+    XCTAssertEqual(store.publicLibrary.clips, [c])
+    XCTAssertTrue(store.filteredHistory(.init(section: .folder("Public"))).isEmpty)
+    store.folder = "B"
+    XCTAssertNil(store.unlockedFolder)
+    XCTAssertTrue(store.visible.isEmpty)
+    XCTAssertNil(store.historyItem(a.id))
+  }
+
+  func testBatchReferencesAndText() {
+    let a = Clip(content: "one", kind: "text")
+    let b = Clip(content: "two", kind: "code")
+    let c = Clip(content: "Image", kind: "image")
+    let batch = ClipboardDrag.batch([b, a, c])
+    XCTAssertEqual(batch.count, 2)
+    XCTAssertEqual(batch.first?.text, "two\none")
+    XCTAssertEqual(ClipboardDrag.ids(from: batch.map(\.reference.payload)), [a.id,b.id,c.id])
+  }
+
+  @MainActor func testMCPSwitchRevokesAccess() async throws {
+    let name = "com.clipflow.tests." + UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    let board = NSPasteboard.withUniqueName()
+    defer {
+      defaults.removePersistentDomain(forName: name)
+      board.releaseGlobally()
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let store = Store(storage: Storage(directory: directory), board: board)
+    XCTAssertTrue(store.update { $0.clips = [Clip(content: "hello world", kind: "text")] })
+    let request = ClipboardMCP.encode(["query": "hello"])
+    XCTAssertFalse(store.mcp.enabled)
+    store.mcp.setEnabled(true, store: store, portName: name, defaults: defaults)
+    XCTAssertTrue(store.mcp.enabled)
+    let result = await Task.detached { ClipboardMCP.forward(request, to: name) }.value
+    XCTAssertTrue(String(decoding: try XCTUnwrap(result), as: UTF8.self).contains("hello world"))
+    store.mcp.setEnabled(false, store: store, portName: name, defaults: defaults)
+    let denied = await Task.detached { ClipboardMCP.forward(request, to: name) }.value
+    XCTAssertNil(denied)
+  }
+
+  func testMCPReadOnlySearch() throws {
+    let clips = [Clip(content: "test hello", kind: "text"), Clip(content: "test secret", kind: "jwt"),
+                 Clip(content: "/test/path", kind: "file"), Clip(content: "other", kind: "text")]
+    XCTAssertNil(ClipboardMCP.search(ClipboardMCP.encode(["query": "  "]), clips: clips))
+    XCTAssertNil(ClipboardMCP.search(ClipboardMCP.encode(["query": "test", "limit": 99]), clips: clips))
+    let call: Packet = ["id": 1, "jsonrpc": "2.0", "method": "tools/call",
+      "params": ["name": "search_clipboard", "arguments": ["query": "TEST"]]]
+    let reply = try XCTUnwrap(ClipboardMCP.respond(ClipboardMCP.encode(call)) {
+      ClipboardMCP.search($0, clips: clips)
+    })
+    let result = String(decoding: reply, as: UTF8.self)
+    XCTAssertTrue(result.contains("test hello"))
+    XCTAssertFalse(result.contains("secret"))
+    XCTAssertFalse(result.contains("path"))
+    XCTAssertFalse(result.contains("other"))
+    XCTAssertNil(ClipboardMCP.respond(ClipboardMCP.encode(["jsonrpc": "2.0", "method": "notifications/initialized"])))
+  }
+}
+
+final class MixedSelectionTests: XCTestCase {
+  @MainActor func testMixedClipboardForFileAndStringReaders() throws {
+    let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let board = NSPasteboard.withUniqueName()
+    defer {
+      board.releaseGlobally()
+      try? FileManager.default.removeItem(at: root)
+    }
+    let store = Store(storage: Storage(directory: root), board: board)
+    let file = root.appending(path: "tài liệu #1.pdf")
+    try Data([1]).write(to: file)
+    let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 3, pixelsHigh: 4,
+      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+      bytesPerRow: 0, bitsPerPixel: 0))
+    let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+    let clips = [Clip(content: file.path, kind: "file"), Clip(content: "first", kind: "code"),
+                 Clip(content: "hidden label", kind: "image", image: data),
+                 Clip(content: "https://example.org", kind: "url")]
+    let expected = "first\nhttps://example.org"
+    XCTAssertTrue(store.transferSelection(clips, paste: false))
+    XCTAssertEqual(board.string(forType: .string), expected)
+    XCTAssertEqual(board.pasteboardItems?.compactMap { $0.string(forType: .string) }, [expected])
+    let urls = try XCTUnwrap(board.readObjects(forClasses: [NSURL.self],
+      options: [.urlReadingFileURLsOnly: true]) as? [URL])
+    XCTAssertEqual(urls.count, 2)
+    XCTAssertEqual(urls.first?.path, file.path)
+    let imageURL = try XCTUnwrap(urls.last)
+    defer { if imageURL != file { try? FileManager.default.removeItem(at: imageURL) } }
+    XCTAssertEqual(try Data(contentsOf: imageURL), data)
+    let selection = ClipboardSelection(clips)
+    let chatFiles = try XCTUnwrap(store.attachmentPayloads(for: selection, mode: .chat))
+    XCTAssertEqual(chatFiles.count, 2)
+    XCTAssertTrue(chatFiles.allSatisfy { $0.types == [.fileURL] })
+    let chatImage = try XCTUnwrap(chatFiles.last?.string(forType: .fileURL).flatMap(URL.init(string:)))
+    defer { try? FileManager.default.removeItem(at: chatImage) }
+    XCTAssertEqual(try Data(contentsOf: chatImage), data)
+    XCTAssertTrue(store.transferSelection(clips, paste: true, chat: true))
+    XCTAssertEqual(board.string(forType: .string), expected)
+    XCTAssertNil(board.string(forType: .fileURL))
+    let drag = ClipboardDrag.batch(clips)
+    XCTAssertEqual(drag.compactMap(\.text), [expected])
+    XCTAssertEqual(drag.compactMap(\.file), [file])
+    XCTAssertEqual(ClipboardDrag.ids(from: drag.map(\.reference.payload)), Set(clips.map(\.id)))
+    XCTAssertTrue(store.transferSelection([clips[0]], paste: false, attachmentsOnly: true))
+    XCTAssertNil(board.string(forType: .string))
+  }
+
+  func testAutomaticRoutingAndOverrides() {
+    let selection = ClipboardSelection([Clip(content: "text", kind: "text"), Clip(content: "/a", kind: "file")])
+    XCTAssertEqual(selection.mode(paste: false, bundle: "com.openai.codex", chat: false), .combined)
+    for bundle in ["com.openai.codex", "com.openai.chat", "org.telegram.desktop", "com.zing.zalo"] {
+      XCTAssertEqual(selection.mode(paste: true, bundle: bundle, chat: false), .chat)
+    }
+    XCTAssertEqual(selection.mode(paste: true, bundle: nil, name: "Zalo", chat: false), .chat)
+    XCTAssertEqual(selection.mode(paste: true, bundle: "com.apple.finder", chat: false), .files)
+    XCTAssertEqual(selection.mode(paste: true, bundle: "com.apple.TextEdit", chat: false), .text)
+    XCTAssertEqual(selection.mode(paste: true, bundle: "com.apple.Safari", chat: true), .chat)
+  }
+}
+
+final class ChatDropTests: XCTestCase {
+  @MainActor func testChatEditorsAndProtectedControls() throws {
+    XCTAssertTrue(ChatEditor.isEditor(role: "AXTextArea", subrole: nil, editable: false))
+    XCTAssertTrue(ChatEditor.isEditor(role: "AXGroup", subrole: nil, editable: true))
+    XCTAssertFalse(ChatEditor.isEditor(role: "AXTextField", subrole: "AXSecureTextField", editable: true))
+    XCTAssertFalse(ChatEditor.isEditor(role: "AXTextField", subrole: "AXSearchField", editable: true))
+    XCTAssertFalse(ChatEditor.isEditor(role: "AXButton", subrole: nil, editable: false))
+    for host in ["chatgpt.com", "chat.zalo.me", "web.telegram.org"] {
+      XCTAssertTrue(ChatEditor.chatWebsite(try XCTUnwrap(URL(string: "https://" + host + "/c/1"))))
+    }
+    XCTAssertFalse(ChatEditor.chatWebsite(try XCTUnwrap(URL(string: "https://chatgpt.com.example.org/"))))
+    XCTAssertFalse(ChatEditor.chatWebsite(try XCTUnwrap(URL(string: "http://chatgpt.com/"))))
+  }
+
+  @MainActor func testDropZoneClosesWithoutPastingOnCancel() throws {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let store = Store(board: board)
+    let source = NSView()
+    let group = [Clip(content: "hello", kind: "text"), Clip(content: "/tmp/one", kind: "file")]
+    let zone = ChatDrop(store: store, clips: group, source: source)
+    let rect = ChatEditor.screenRect(CGRect(x: -900, y: 500, width: 300, height: 50), desktopTop: 900)
+    XCTAssertEqual(rect, CGRect(x: -900, y: 350, width: 300, height: 50))
+    let revision = board.changeCount
+    zone.show(ChatEditor(app: .current, element: AXUIElementCreateApplication(getpid()), frame: rect))
+    XCTAssertTrue(zone.accepts(source))
+    XCTAssertFalse(zone.accepts(NSView()))
+    XCTAssertFalse(zone.accepts(nil))
+    XCTAssertEqual(zone.window?.frame, rect)
+    XCTAssertFalse(zone.window?.isKeyWindow == true)
+    zone.hide()
+    XCTAssertFalse(zone.accepts(source))
+    XCTAssertNil(zone.window)
+    XCTAssertEqual(board.changeCount, revision)
   }
 }

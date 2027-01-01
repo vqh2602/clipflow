@@ -494,3 +494,58 @@ extension PreviewTests {
     XCTAssertEqual(selection.ids, [ids[1]])
   }
 }
+
+extension PreviewTests {
+  @MainActor func testPictureWindowCanResizeAndEnterFullScreen() throws {
+    let screen = CGRect(x: -1920, y: 30, width: 1920, height: 1020)
+    let frame = PictureWindow.initialFrame(in: screen)
+    XCTAssertTrue(screen.contains(frame))
+    XCTAssertGreaterThan(frame.width, 1500)
+    XCTAssertGreaterThan(frame.height, 840)
+    let controller = PictureWindow()
+    let window = try XCTUnwrap(controller.window)
+    defer { window.close() }
+    XCTAssertTrue(window.styleMask.contains([.resizable, .miniaturizable, .closable, .titled]))
+    XCTAssertTrue(window.collectionBehavior.contains(.fullScreenPrimary))
+    XCTAssertNil(window.sheetParent)
+    let previous = window.frame
+    defer { window.setFrame(previous, display: false) }
+    for size in [CGSize(width: 560, height: 380), CGSize(width: 1024, height: 640)] {
+      window.setContentSize(size)
+      XCTAssertEqual(window.contentView?.bounds.size, size)
+    }
+  }
+}
+
+extension PreviewTests {
+  @MainActor func testPreviewReusesResizableWindowForLocalAndRemotePictures() async throws {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    let board = NSPasteboard.withUniqueName()
+    defer {
+      board.releaseGlobally()
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let store = Store(storage: Storage(directory: directory), board: board)
+    let url = try XCTUnwrap(AmbientTheme.sea.url("jpg", custom: ""))
+    let bytes = try Data(contentsOf: url)
+    let image = Clip(content: "Image", kind: "image", image: bytes)
+    XCTAssertTrue(store.update { $0.clips = [image] })
+    store.request(.preview, for: image)
+    XCTAssertNil(store.itemRequest)
+    let window = try XCTUnwrap(NSApp.windows.first { $0.delegate is PictureWindow && $0.isVisible })
+    defer { window.close() }
+    let initialFrame = window.frame
+    defer { window.setFrame(initialFrame, display: false) }
+    let size = CGSize(width: 900, height: 590)
+    window.setContentSize(size)
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertEqual(window.contentView?.bounds.size, size)
+    XCTAssertTrue(window.standardWindowButton(.zoomButton)?.isEnabled == true)
+    let link = Clip(content: "https://example.invalid/sample.jpg", kind: "url")
+    PictureWindow.show(item: link, store: store, remote: try XCTUnwrap(NetworkPicture(bytes)))
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertEqual(window.contentView?.bounds.size, size)
+    XCTAssertEqual(window.title, AppLanguage.text("image_link"))
+    XCTAssertEqual(NSApp.windows.filter { $0.delegate is PictureWindow && $0.isVisible }.count, 1)
+  }
+}

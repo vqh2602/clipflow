@@ -81,7 +81,7 @@ extension Conversation {
     turns = book.current.turns
     activeIDs = book.current.activeIDs ?? turns.reversed().compactMap { pages[$0.id]?.ids }.first ?? []
     if let id = book.current.contextID,
-      !store.library.clips.contains(where: { $0.id == id && $0.agentEligible })
+      !store.publicLibrary.clips.contains(where: { $0.id == id && $0.agentEligible })
     {
       book.current.contextID = nil
     }
@@ -185,7 +185,7 @@ struct ContextChooser: View {
   @State private var types = Set<String>()
   var body: some View {
     let parsed = HistorySearch(query)
-    let items = store.library.clips.filter {
+    let items = store.publicLibrary.clips.filter {
       (types.isEmpty || types.contains($0.kind)) && parsed.matches($0) && $0.agentEligible
     }
     VStack(alignment: .leading, spacing: 12) {

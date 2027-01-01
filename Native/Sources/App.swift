@@ -1,11 +1,10 @@
 import SwiftUI
 
-@main struct ClipFlowApp: App {
+struct ClipFlowApp: App {
   @NSApplicationDelegateAdaptor(DesktopLifecycle.self) private var desktop
   @StateObject private var store = Store()
   @StateObject private var updates = UpdateController()
   @AppStorage("automaticUpdates") var auto = true
-  @State var checked = false
   @AppStorage("hasCompletedOnboarding") var onboarded = false
   @AppStorage("showInDock") var dock = true
   @AppStorage("runInTray") var tray = true
@@ -33,11 +32,11 @@ import SwiftUI
         .onChange(of: tray) { _, enabled in
           desktop.update(dock: dock, tray: enabled)
         }
-        .task {
-          guard onboarded, !checked, auto, NSClassFromString("XCTestCase") == nil else { return }
-          checked = true
-          try? await Task.sleep(for: .seconds(3))
-          if !Task.isCancelled { await updates.check(automatic: true) }
+        .onChange(of: onboarded && auto, initial: true) { _, enabled in
+          if NSClassFromString("XCTestCase") == nil { updates.setAutomatic(enabled) }
+        }
+        .overlay(alignment: .topTrailing) {
+          if !store.showVault { UpdateBanner(updates: updates) }
         }
         .sheet(isPresented: $updates.show) {
           VStack {
@@ -121,6 +120,14 @@ struct MainView: View {
           .accessibilityAddTraits(.isModal)
       }
     }
+    .sheet(item: $store.lockRequest) { CollectionLockSheet(store: store, request: $0) }
+    .onDisappear { if store.unlockedFolder != nil { store.folder = nil } }
+    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didMiniaturizeNotification)) { note in
+      if note.object as? NSWindow === store.keys.mainWindow, store.unlockedFolder != nil { store.folder = nil }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+      if store.unlockedFolder != nil { store.folder = nil }
+    }
     .onChange(of: store.showVault) { _, shown in
       if shown { searching = false }
     }
@@ -130,7 +137,8 @@ struct MainView: View {
     visible: [Clip], detail: Clip?, colors: ClipboardColors, accent: Color,
     request: QuickSearchRequest, searchingHistory: Bool
   ) -> some View {
-    NavigationSplitView {
+    let group = selection.ids.count > 1 ? visible.filter { selection.ids.contains($0.id) } : []
+    return NavigationSplitView {
       HistorySidebar(store: store, adding: $store.creatingCollection, vault: $store.showVault)
     } content: {
       ScrollViewReader { proxy in
@@ -155,7 +163,7 @@ struct MainView: View {
                     Actions(store: store, item: item)
                   }
                 }
-                .draggable(ClipboardDrag.payload(for: item))
+                .clipboardDrag(item, group: selected ? group : [], store: store)
                 .id(item.id)
             }
           }
@@ -204,7 +212,6 @@ struct MainView: View {
           }
         }
         .scrollContentBackground(.hidden)
-        .background { GlassPane(fallback: colors.panel).ignoresSafeArea() }
         .navigationSplitViewColumnWidth(min: 270, ideal: 360)
         .overlay {
           if searchingHistory {
@@ -253,6 +260,8 @@ struct MainView: View {
       guard !Task.isCancelled else { return }
       historyMatches.remember(items, for: request)
     }
+    .toolbarBackground(glass.enabled || glass.scene != .none ? .hidden : .automatic, for: .windowToolbar)
+    .background { WindowScenery().ignoresSafeArea() }
     .background(MainWindowReader(store: store, translucent: glass.enabled))
     .sheet(item: $store.itemRequest) { request in
       ItemSheet(store: store, request: request).modifier(Appearance())
@@ -318,12 +327,13 @@ struct MainView: View {
     Button("copy", systemImage: "doc.on.doc") { transfer(visible, paste: false) }
     Button("paste_all", systemImage: "doc.on.clipboard") { transfer(visible, paste: true) }
       .buttonStyle(.borderedProminent)
+    MixedPasteMenu(store: store, items: visible.filter { selection.ids.contains($0.id) })
   }
 
   private func transfer(_ visible: [Clip], paste: Bool) {
     let items = visible.filter { selection.ids.contains($0.id) }
     guard items.count == selection.ids.count else { return }
-    store.transferSelection(items, paste: paste)
+    if paste { store.reviewPaste(items) } else { store.transferSelection(items, paste: false) }
   }
 
   @ViewBuilder private func detailPane(_ detail: Clip?) -> some View {
@@ -352,7 +362,6 @@ struct Detail: View {
   @AppStorage("aiEnabled") var aiEnabled = true
   @State var assistant = false
   @State var translating = false
-  @State private var previewImage = false
   @StateObject private var note: NoteDraft
   @Environment(\.colorScheme) private var colorScheme
 
@@ -368,10 +377,13 @@ struct Detail: View {
 
   var body: some View {
     VStack(spacing: 0) {
+      // Keep actions outside the scroll view so all clip types have the same top edge.
+      detailHeader.padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 14)
       if scrollsDetail {
-        ScrollView { clipDetail.padding(20) }
+        ScrollView { clipDetail.padding(.horizontal, 20).padding(.bottom, 20) }
+          .scrollContentBackground(.hidden)
       } else {
-        clipDetail.padding(20)
+        clipDetail.padding(.horizontal, 20).padding(.bottom, 20)
       }
       Divider()
       VStack(alignment: .leading, spacing: 6) {
@@ -414,45 +426,47 @@ struct Detail: View {
     }
   }
 
+  private var detailHeader: some View {
+    HStack(spacing: 6) {
+      ViewThatFits(in: .horizontal) {
+        Label(item.typeLabel, systemImage: Clip.symbol(item.kind)).fixedSize()
+        Image(systemName: Clip.symbol(item.kind)).help(item.typeLabel)
+      }.font(.headline)
+      Spacer(minLength: 0)
+      Button { store.copy(item) } label: {
+        ViewThatFits(in: .horizontal) {
+          Text("Copy").fixedSize()
+          Image(systemName: "doc.on.doc")
+        }
+      }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+        .help("Copy").accessibilityLabel(Text("Copy"))
+      HStack(spacing: 2) {
+        detailTools.buttonStyle(ClipboardToolStyle())
+        Menu {
+          Actions(store: store, item: item)
+        } label: {
+          Label("clipboard_actions", systemImage: "ellipsis.circle")
+        }
+        .labelStyle(.iconOnly).fixedSize().help("clipboard_actions")
+          .menuStyle(.borderlessButton).menuIndicator(.hidden)
+          .frame(width: 27, height: 28)
+      }.padding(.horizontal, 5).padding(.vertical, 2)
+        .background { GlassControl() }
+        .fixedSize()
+    }
+  }
+
   private var clipDetail: some View {
     VStack(alignment: .leading, spacing: 14) {
-      HStack(spacing: 6) {
-        ViewThatFits(in: .horizontal) {
-          Label(item.typeLabel, systemImage: Clip.symbol(item.kind)).fixedSize()
-          Image(systemName: Clip.symbol(item.kind)).help(item.typeLabel)
-        }.font(.headline)
-        Spacer(minLength: 0)
-        Button { store.copy(item) } label: {
-          ViewThatFits(in: .horizontal) {
-            Text("Copy").fixedSize()
-            Image(systemName: "doc.on.doc")
-          }
-        }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-          .help("Copy").accessibilityLabel(Text("Copy"))
-        HStack(spacing: 2) {
-          detailTools.buttonStyle(ClipboardToolStyle())
-          Menu {
-            Actions(store: store, item: item)
-          } label: {
-            Label("clipboard_actions", systemImage: "ellipsis.circle")
-          }
-          .labelStyle(.iconOnly).fixedSize().help("clipboard_actions")
-            .menuStyle(.borderlessButton).menuIndicator(.hidden)
-            .frame(width: 27, height: 28)
-        }.padding(.horizontal, 5).padding(.vertical, 2)
-          .background { GlassControl() }
-          .fixedSize()
-      }
       if let data = item.image, let image = NSImage(data: data) {
         Button {
-          previewImage = true
+          PictureWindow.show(item: item, store: store)
         } label: {
           Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: 340)
         }.buttonStyle(.plain).help("preview")
-          .sheet(isPresented: $previewImage) { ItemPreview(store: store, item: item) }
         PreviewAddress(item: item).textSelection(.enabled)
         HStack {
-          Button("preview", systemImage: "magnifyingglass") { previewImage = true }
+          Button("preview", systemImage: "magnifyingglass") { PictureWindow.show(item: item, store: store) }
             .labelStyle(.iconOnly).help("preview")
           ClipShareButton(item: item).labelStyle(.iconOnly)
           if store.recognizing.contains(item.id) {
@@ -650,6 +664,8 @@ struct QuickView: View {
   @State private var search: String
   @State private var matches = QuickSearchResults()
   @State private var index = 0
+  @State private var multiple = false
+  @State private var batch = HistorySelection()
   @State private var keyboardScrollID: String?
   @State private var presented = false
   init(
@@ -673,21 +689,47 @@ struct QuickView: View {
     QuickSearchRequest(revision: store.historyRevision, filter: filter, query: search)
   }
   private var results: [Clip] { store.historyResults(for: request, search: matches) }
+  private func chooseQuick(_ item: Clip, in items: [Clip]) {
+    let flags = NSEvent.modifierFlags
+    guard multiple || flags.contains(.command) || flags.contains(.shift) else { finish(item); return }
+    multiple = true
+    batch.choose(item.id, modifiers: flags.contains(.shift) ? .shift : .command, visible: items, current: nil)
+  }
+
+  private func sendBatch(_ items: [Clip], paste: Bool) {
+    let chosen = items.filter { batch.ids.contains($0.id) }
+    if paste ? store.reviewPaste(chosen) : store.transferSelection(chosen, paste: false) { finish(nil) }
+  }
+
   private func key(_ event: NSEvent) -> Bool {
     if removing != nil {
       if event.keyCode == 53 { removing = nil }
       return true
     }
     let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+    if flags == .command, event.keyCode == 0, !searching || (multiple && search.isEmpty) {
+      multiple = true
+      batch.ids = Set(results.map(\.id))
+      batch.anchor = results.first?.id
+      return true
+    }
+    if multiple && flags == .command && event.keyCode == 8 && !batch.ids.isEmpty {
+      sendBatch(results, paste: false)
+      return true
+    }
     if flags == .command, let n = Int(event.charactersIgnoringModifiers ?? ""), (1...9).contains(n)
     {
       let items = results
-      if items.count >= n { finish(items[n - 1]) }
+      if items.count >= n { if multiple { chooseQuick(items[n - 1], in: items) } else { finish(items[n - 1]) } }
       return true
     }
     guard flags.isEmpty else { return false }
     switch event.keyCode {
-    case 53: finish(nil)
+    case 53:
+      if multiple { multiple = false; batch = HistorySelection() } else { finish(nil) }
+    case 49 where multiple && !searching:
+      let items = results
+      if items.indices.contains(index) { chooseQuick(items[index], in: items) }
     case 123, 124:
       if searching && !search.isEmpty { return false }
       searching = false
@@ -699,6 +741,7 @@ struct QuickView: View {
       }
     case 36, 76:
       let items = results
+      if multiple { sendBatch(items, paste: true); return true }
       if !items.isEmpty { finish(items[boundedIndex(index, count: items.count)]) }
     default: return false
     }
@@ -708,6 +751,7 @@ struct QuickView: View {
     let input = request
     let items = results
     let selectedID = items.indices.contains(index) ? items[index].id : nil
+    let group = items.filter { batch.ids.contains($0.id) }
     let shortcutItems = items.prefix(9)
     let searchingHistory = !input.query.isEmpty && !matches.contains(input)
     let colors = ClipboardColors(scheme: colorScheme, onGlass: glass.liquid)
@@ -724,6 +768,17 @@ struct QuickView: View {
           .layoutPriority(1)
         FilterMenu(types: $filter.types, compact: true,
                    otherFilterActive: filter != QuickFilter() || HistorySearch(input.query).hasFilters)
+        toolbarButton("multi_select", multiple ? "checkmark.circle.fill" : "checkmark.circle") {
+          multiple.toggle()
+          batch = HistorySelection()
+          searching = false
+        }
+        if multiple {
+          Text(String(group.count)).monospacedDigit().frame(height: 36)
+          toolbarButton("copy_all", "doc.on.doc") { sendBatch(items, paste: false) }.disabled(group.isEmpty)
+          toolbarButton("paste_all", "doc.on.clipboard") { sendBatch(items, paste: true) }.disabled(group.isEmpty)
+          MixedPasteMenu(store: store, items: group) { finish(nil) }
+        }
         toolbarButton("main_window", "macwindow") { store.showMain() }
         toolbarButton("close", "xmark") { finish(nil) }
       }.padding(.horizontal, 12).padding(.vertical, 10)
@@ -737,7 +792,9 @@ struct QuickView: View {
                 QuickCard(
                   store: store, item: item,
                   shortcut: shortcutItems.firstIndex { $0.id == item.id }.map { $0 + 1 },
-                  selected: selectedID == item.id, accent: accent.background, terms: terms,
+                  selected: multiple ? batch.ids.contains(item.id) : selectedID == item.id,
+                  group: batch.ids.contains(item.id) ? group : [], choose: { chooseQuick(item, in: items) },
+                  accent: accent.background, terms: terms,
                   finish: finish, confirmRemoval: { removing = $0 }
                 )
                 .frame(height: max(0, row.size.height - 26))
@@ -773,7 +830,10 @@ struct QuickView: View {
         }
       }
     }.frame(maxWidth: .infinity, maxHeight: .infinity)
-      .background { GlassPane(radius: glass.enabled ? 26 : 20, fallback: colors.panel) }
+      .background {
+        WindowScenery(radius: glass.enabled ? 26 : 20)
+        if !glass.enabled && glass.scene == .none { colors.panel }
+      }
       .clipShape(shape)
       .overlay {
         shape.strokeBorder(glass.enabled ? AnyShapeStyle(glass.edge) : AnyShapeStyle(colors.border),
@@ -804,7 +864,10 @@ struct QuickView: View {
         }
       }
       .offset(y: presented || glass.motion == .off ? 0 : 8)
+      .waterBounce(presented, enabled: glass.motion == .spring, amount: 0.024, anchor: .bottom)
       .padding(2)
+      .onChange(of: input.filter) { batch = HistorySelection() }
+      .onChange(of: search) { batch = HistorySelection() }
       .onChange(of: filter) { _, value in
         index = 0
         keyboardScrollID = nil

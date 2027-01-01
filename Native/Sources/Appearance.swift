@@ -16,6 +16,7 @@ struct ContentEntrance: ViewModifier {
     content
       .opacity(visible || reduceMotion || glass.motion == .off ? 1 : 0)
       .offset(y: visible || reduceMotion || glass.motion == .off ? 0 : 6)
+      .waterBounce(visible, enabled: glass.motion == .spring, amount: 0.042)
       .onAppear {
         withAnimation(reduceMotion ? nil : glass.animation) { visible = true }
       }
@@ -375,6 +376,7 @@ struct AppearanceSettings: View {
       }.pickerStyle(.segmented)
       AccentPalettePicker(accent: $accent)
     }
+    SceneSettings()
     GlassSettings()
     Section("Touch Notch") {
       Toggle("glass_liquid", isOn: $notchGlass)
@@ -501,6 +503,8 @@ struct GlassStyle: Equatable {
   var colored = false
   var accent = "indigo"
   var motion: Motion = .smooth
+  var scene: AmbientTheme = .none
+  var animateScene = true
 
   var enabled: Bool { mode != .classic && transparency > 0 }
   var liquid: Bool { enabled && mode == .liquid }
@@ -509,7 +513,7 @@ struct GlassStyle: Equatable {
     switch motion {
     case .off: nil
     case .smooth: .smooth(duration: 0.21)
-    case .spring: .spring(duration: 0.34, bounce: 0.18)
+    case .spring: .spring(duration: 0.54, bounce: 0.38)
     }
   }
 
@@ -517,7 +521,7 @@ struct GlassStyle: Equatable {
     var value = self
     value.transparency = min(1, max(0, transparency))
     value.intensity = min(2, max(0, intensity))
-    if reduceTransparency || increasedContrast { value.mode = .classic }
+    if reduceTransparency || increasedContrast { value.mode = .classic; value.scene = .none }
     if reduceMotion { value.motion = .off }
     return value
   }
@@ -559,6 +563,8 @@ extension EnvironmentValues {
 }
 
 struct GlassTheme: ViewModifier {
+  @AppStorage("ambientTheme") private var scene = AmbientTheme.none
+  @AppStorage("ambientAnimated") private var animateScene = true
   @AppStorage("glassMode") private var mode = GlassStyle.Mode.liquid
   @AppStorage("glassTransparency") private var amount = 72.0
   @AppStorage("glassIntensity") private var intensity = 1
@@ -571,7 +577,7 @@ struct GlassTheme: ViewModifier {
 
   func body(content: Content) -> some View {
     let style = GlassStyle(mode: mode, transparency: amount / 100, intensity: intensity,
-                           colored: colored, accent: accent, motion: motion)
+                           colored: colored, accent: accent, motion: motion, scene: scene, animateScene: animateScene)
       .resolved(reduceTransparency: solid, reduceMotion: still, increasedContrast: contrast == .increased)
     content.environment(\.clipboardGlass, style)
   }
@@ -601,30 +607,51 @@ private struct WindowBlur: NSViewRepresentable {
   }
 }
 
-struct GlassPane: View {
+// One canvas spans the entire window, including the split-view dividers.
+struct WindowScenery: View {
   @Environment(\.clipboardGlass) private var style
   @Environment(\.colorScheme) private var scheme
   var radius: CGFloat = 0
+  var body: some View {
+    if style.enabled || style.scene != .none {
+      ZStack {
+        if style.enabled { WindowBlur(style: style, radius: radius) }
+        else { ClipboardColors(scheme: scheme).panel }
+        AmbientBackdrop()
+        GlassPane()
+      }.allowsHitTesting(false)
+    }
+  }
+}
+
+struct GlassPane: View {
+  @Environment(\.clipboardGlass) private var style
+  @Environment(\.colorScheme) private var scheme
   var reading = false
-  var fallback: Color = .clear
 
   var body: some View {
-    if style.enabled {
+    if style.enabled || style.scene != .none {
       let strength = Double(style.intensity)
-      ZStack {
-        WindowBlur(style: style, radius: radius)
-        ClipboardColors(scheme: scheme).panel.opacity(style.paneOpacity(reading: reading))
-        LinearGradient(colors: [style.tint.opacity(0.05 + strength * 0.025), .clear,
-                                style.tint.opacity(0.035)], startPoint: .topLeading, endPoint: .bottomTrailing)
-          .opacity(style.transparency)
-        if style.liquid {
-          LinearGradient(colors: [.white.opacity(0.035 + strength * 0.018), .clear, .clear],
-                         startPoint: .topLeading, endPoint: .bottomTrailing)
+      let base = style.scene == .none ? style.paneOpacity(reading: false)
+        : 0.19 + (style.enabled ? (1 - style.transparency) * 0.32 : 0)
+      let target = style.scene == .none ? style.paneOpacity(reading: true) : base + 0.36
+      let panel = ClipboardColors(scheme: scheme).panel
+      if reading {
+        // The root already paints the base wash, including under the toolbar.
+        panel.opacity(base < 1 ? (target - base) / (1 - base) : 0).allowsHitTesting(false)
+      } else {
+        ZStack {
+          panel.opacity(base)
+          LinearGradient(colors: [style.tint.opacity(0.05 + strength * 0.025), .clear,
+                                  style.tint.opacity(0.035)], startPoint: .topLeading, endPoint: .bottomTrailing)
             .opacity(style.transparency)
-        }
-      }.allowsHitTesting(false)
-    } else {
-      fallback
+          if style.liquid {
+            LinearGradient(colors: [.white.opacity(0.035 + strength * 0.018), .clear, .clear],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+              .opacity(style.transparency)
+          }
+        }.allowsHitTesting(false)
+      }
     }
   }
 }
@@ -697,6 +724,7 @@ private struct GlassSettings: View {
           Text(LocalizedStringKey("glass_" + value.rawValue)).tag(value)
         }
       }.pickerStyle(.segmented).disabled(still)
+        .waterBounce(motion == .spring, enabled: motion == .spring, amount: 0.035)
     }
   }
 }
@@ -709,6 +737,7 @@ struct ClipboardToolStyle: ButtonStyle {
       .background(.primary.opacity(configuration.isPressed ? 0.14 : 0), in: Capsule())
       .contentShape(Rectangle())
       .scaleEffect(configuration.isPressed && glass.motion != .off ? 0.92 : 1)
+      .waterBounce(!configuration.isPressed, enabled: glass.motion == .spring, amount: 0.15)
       .animation(glass.animation, value: configuration.isPressed)
   }
 }

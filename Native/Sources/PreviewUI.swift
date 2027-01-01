@@ -209,24 +209,18 @@ struct WebCard: View {
   @State private var loading = false
   @State private var failed = false
   @State private var cover: NetworkPicture?
-  @State private var viewingImage = false
-  @State private var directImage = false
   var body: some View {
     let preview = item.preview
     VStack(alignment: .leading, spacing: 8) {
       if expanded, let cover {
-        if directImage {
-          Button {
-            viewingImage = true
-          } label: {
-            coverImage(cover).overlay(alignment: .bottomTrailing) {
-              Image(systemName: "arrow.up.left.and.arrow.down.right").padding(8)
-                .background(.regularMaterial, in: Circle()).padding(4)
-            }
-          }.buttonStyle(.plain).help("image_zoom")
-        } else {
-          coverImage(cover)
-        }
+        Button {
+          PictureWindow.show(item: item, store: store, remote: cover)
+        } label: {
+          coverImage(cover).overlay(alignment: .bottomTrailing) {
+            Image(systemName: "arrow.up.left.and.arrow.down.right").padding(8)
+              .background(.regularMaterial, in: Circle()).padding(4)
+          }
+        }.buttonStyle(.plain).help("image_zoom")
         Text("\(cover.width) × \(cover.height) px · " + FileSummary.size(Int64(cover.size)))
           .font(.caption).foregroundStyle(.secondary)
       }
@@ -270,9 +264,6 @@ struct WebCard: View {
         }
       }
     }.padding(9).background(.background.opacity(glass.insetOpacity), in: RoundedRectangle(cornerRadius: 12))
-      .sheet(isPresented: $viewingImage) {
-        if let cover { RemoteImagePreview(picture: cover) { store.copy(item) } }
-      }
       .task(id: "\(reload)-\(automatic)-\(item.content)") {
         guard automatic || requested || reload > 0 else { return }
         loading = true
@@ -282,7 +273,6 @@ struct WebCard: View {
           let result = try await LinkArtworkCache.shared.load(url, metadata: preview, refresh: reload > 0)
           try Task.checkCancellation()
           cover = result.picture
-          directImage = result.directImage
           if let value = result.metadata, value != preview,
             store.library.clips.contains(where: { $0.id == item.id && $0.content == item.content })
           {

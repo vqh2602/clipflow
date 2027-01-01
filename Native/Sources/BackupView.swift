@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 @MainActor enum BackupSettings {
   static let boolKeys = [
     "aiEnabled", "soundEnabled", "showInDock", "closeAfterCopy", "runInTray",
-    "hideDuringScreenSharing", "automaticUpdates", "glassColor", "notchGlass",
+    "hideDuringScreenSharing", "automaticUpdates", "ambientAnimated", "glassColor", "notchGlass",
   ]
   static let stringKeys = [
     "language", "themeMode", "accentColor", "targetTranslationLanguage", "cloudImageHost", "aiMode",
@@ -21,7 +21,8 @@ import UniformTypeIdentifiers
         d.string(forKey: "excluded") ?? ExcludedApplications.defaults),
     ]
     for key in boolKeys + stringKeys { output[key] = d.object(forKey: key) }
-    for key in ["notchTransparency", "glassMode", "glassTransparency", "glassIntensity", "glassMotion"] {
+    for key in ["ambientTheme", "ambientSpeed", "ambientOpacity", "ambientBrightness", "ambientBlur",
+                "notchTransparency", "glassMode", "glassTransparency", "glassIntensity", "glassMotion"] {
       output[key] = d.object(forKey: key)
     }
     output["hasCompletedOnboarding"] = d.bool(forKey: "hasCompletedOnboarding")
@@ -78,6 +79,16 @@ import UniformTypeIdentifiers
     for key in boolKeys { if let value = input[key] as? Bool { d.set(value, forKey: key) } }
     for key in stringKeys {
       if let value = input[key] as? String, value.utf8.count < 100 { d.set(value, forKey: key) }
+    }
+    if let scene = input["ambientTheme"] as? String, AmbientTheme(rawValue: scene) != nil {
+      let local = AmbientTheme.custom.url("mp4", custom: d.string(forKey: "ambientCustom") ?? "")
+      if scene != "custom" || local.map({ FileManager.default.fileExists(atPath: $0.path) }) == true {
+        d.set(scene, forKey: "ambientTheme")
+      }
+    }
+    for (key, limits) in ["ambientOpacity": 10.0...100, "ambientBrightness": -40.0...40,
+                          "ambientBlur": 0.0...20, "ambientSpeed": 0.5...1.25] {
+      if let amount = input[key] as? Double, limits.contains(amount) { d.set(amount, forKey: key) }
     }
     if let mode = input["glassMode"] as? String, GlassStyle.Mode(rawValue: mode) != nil {
       d.set(mode, forKey: "glassMode")
@@ -206,6 +217,9 @@ struct BackupView: View {
     Section("Encrypted backup") {
       SecureField("Backup password", text: $password)
       Toggle("Include ordinary history and images on export", isOn: $includeHistory)
+      if includeHistory && store.library.collectionLocks?.isEmpty == false {
+        Text("collection_backup_hint").font(.caption)
+      }
       Text("Backups exclude Vault contents, Keychain credentials, device pairings and model files.")
         .font(.caption)
       HStack {
@@ -230,7 +244,7 @@ struct BackupView: View {
     panel.nameFieldStringValue = "ClipFlow.clipflow"
     guard panel.runModal() == .OK, let file = panel.url else { return }
     let archive = ClipArchive(
-      settings: BackupSettings.capture(store), library: includeHistory ? store.library : nil)
+      settings: BackupSettings.capture(store), library: includeHistory ? store.publicLibrary : nil)
     let secret = password
     password = ""
     busy = true

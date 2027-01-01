@@ -12,17 +12,21 @@ targets:
   ClipFlow:
     platform: macOS
     type: application
-    sources: [Sources, Assets.xcassets, Resources]
+    sources: [Sources, Assets.xcassets, Resources, {path: Wallpapers, type: folder}]
     dependencies:
       - package: LlamaRuntime
     info:
       path: Info.plist
       properties:
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.clipflow.native.history-reference
+            UTTypeConformsTo: [public.data]
+            UTTypeDescription: ClipFlow History Reference
         NSBonjourServices: ["_clipflow._tcp"]
         NSLocalNetworkUsageDescription: Find and pair nearby ClipFlow devices to sync clipboard items.
         NSAppleEventsUsageDescription: ClipFlow controls playback from Touch Notch.
-        CFBundleShortVersionString: "3.0.4"
-        CFBundleVersion: "34"
+        CFBundleShortVersionString: "4.0.0"
+        CFBundleVersion: "40"
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.clipflow.native
       ASSETCATALOG_COMPILER_APPICON_NAME: ClipFlowCosmic

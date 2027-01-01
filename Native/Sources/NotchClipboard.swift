@@ -4,6 +4,8 @@ struct NotchClipboard: View {
   @ObservedObject var store: Store
   let paste: (Clip?) -> Void
   var menuTracking: (Bool) -> Void = { _ in }
+  @State private var multiple = false
+  @State private var batch = HistorySelection()
   @State private var menuItem: String?
   @State private var hovered: String?
   @State private var filter = QuickFilter()
@@ -16,6 +18,7 @@ struct NotchClipboard: View {
   var body: some View {
     let request = QuickSearchRequest(revision: store.historyRevision, filter: filter, query: query)
     let results = store.historyResults(for: request, search: matches)
+    let group = results.filter { batch.ids.contains($0.id) }
     VStack(spacing: 8) {
       HStack(spacing: 6) {
         HStack(spacing: 4) {
@@ -29,6 +32,21 @@ struct NotchClipboard: View {
             }.buttonStyle(.plain).iconHint("clear_search")
           }
         }.padding(6).frame(width: 165).background(.primary.opacity(0.11), in: Capsule())
+        Button {
+          multiple.toggle()
+          batch = HistorySelection()
+        } label: { Image(systemName: multiple ? "checkmark.circle.fill" : "checkmark.circle") }
+          .buttonStyle(.plain).help("multi_select")
+        if multiple {
+          Text(String(group.count)).monospacedDigit()
+          Button {
+            if store.transferSelection(group, paste: false) { paste(nil) }
+          } label: { Image(systemName: "doc.on.doc") }.disabled(group.isEmpty).help("copy_all")
+          Button {
+            if store.reviewPaste(group) { paste(nil) }
+          } label: { Image(systemName: "doc.on.clipboard") }.disabled(group.isEmpty).help("paste_all")
+          MixedPasteMenu(store: store, items: group) { paste(nil) }
+        }
         ScrollView(.horizontal, showsIndicators: false) {
           HStack(spacing: 5) {
             chip(.all, "square.grid.2x2", AppLanguage.text("all"))
@@ -56,7 +74,14 @@ struct NotchClipboard: View {
             ForEach(results) { item in
               NotchCard(
                 store: store, item: item, search: search,
-                selected: (menuItem ?? store.selected) == item.id, finish: paste
+                selected: multiple ? batch.ids.contains(item.id) : (menuItem ?? store.selected) == item.id,
+                group: batch.ids.contains(item.id) ? group : [], choose: {
+                  let flags = NSEvent.modifierFlags
+                  guard multiple || flags.contains(.command) || flags.contains(.shift) else { paste(item); return }
+                  multiple = true
+                  batch.choose(item.id, modifiers: flags.contains(.shift) ? .shift : .command,
+                               visible: results, current: nil)
+                }, finish: paste
               ).onHover { inside in
                 if inside { hovered = item.id } else if hovered == item.id { hovered = nil }
               }
@@ -66,6 +91,8 @@ struct NotchClipboard: View {
         }.id(filter).frame(maxHeight: .infinity)
       }
     }
+    .onChange(of: query) { batch = HistorySelection() }
+    .onChange(of: filter) { batch = HistorySelection() }
     .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in
       if let hovered, menuItem == nil {
         menuItem = hovered
@@ -88,7 +115,9 @@ struct NotchClipboard: View {
     let selected = filter.section == section
     let accent = Palette.accent(accentKey)
     return Button {
-      filter.select(section)
+      if case .folder(let name) = section, store.library.protection(name) != nil {
+        store.openCollection(name)
+      } else { filter.select(section) }
     } label: {
       Label { Text(verbatim: title) } icon: { CollectionGlyph(icon: icon, tint: selected ? accent.foreground : accent.background) }.padding(.horizontal, 9).frame(height: 26)
         .foregroundStyle(selected ? accent.foreground : ClipboardColors(scheme: scheme).text)
@@ -104,17 +133,20 @@ struct NotchClipboard: View {
   }
 }
 private struct NotchCard: View {
+  @Environment(\.clipboardGlass) private var style
   let store: Store
   let item: Clip
   let search: HistorySearch
   let selected: Bool
+  let group: [Clip]
+  let choose: () -> Void
   let finish: (Clip?) -> Void
   @Environment(\.colorScheme) private var scheme
   @AppStorage("accentColor") private var accentKey = "indigo"
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var hover = false
   var body: some View {
-    Button(action: { finish(item) }) {
+    Button(action: choose) {
       VStack(alignment: .leading, spacing: 6) {
         Group {
           if let data = item.image {
@@ -165,7 +197,7 @@ private struct NotchCard: View {
         .overlay {
           let shape = RoundedRectangle(cornerRadius: 14)
           if hover || selected {
-            CosmicCardBorder(accent: Palette.color(accentKey), reduceMotion: reduceMotion)
+            CosmicCardBorder(accent: Palette.color(accentKey), reduceMotion: reduceMotion || style.motion == .off)
               .allowsHitTesting(false).accessibilityHidden(true)
           } else {
             shape.strokeBorder(.primary.opacity(0.13))
@@ -173,11 +205,12 @@ private struct NotchCard: View {
         }
         .contentShape(Rectangle())
     }.buttonStyle(.plain)
-    .offset(y: hover && !reduceMotion ? -2 : 0)
+    .offset(y: hover && !reduceMotion && style.motion != .off ? -2 : 0)
+    .waterBounce(hover || selected, enabled: style.motion == .spring, amount: 0.046)
     .onHover { inside in
       withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.16)) { hover = inside }
     }
-    .onDrag { ClipboardDrag.externalProvider(for: item) }
+    .clipboardDrag(item, group: group, store: store)
     .contextMenu {
       Actions(store: store, item: item, finish: finish, confirmRemoval: { clip in
         finish(nil)

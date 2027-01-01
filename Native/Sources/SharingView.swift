@@ -16,6 +16,7 @@ struct SharingView: View {
   }
   var body: some View {
     Form {
+      if let store = sharing.store { MCPSettings(store: store, service: store.mcp) }
       Section("local_network_sharing") {
         Toggle("local_network_sharing", isOn: $sharing.options.enabled)
         Label(

@@ -171,7 +171,7 @@ enum ChatText {
     guard !busy, pending == nil else { return }
     let ticket = UUID()
     token = ticket
-    let library = store.library
+    let library = store.publicLibrary
     let ids = activeIDs
     failure = ""
     busy = true
@@ -207,13 +207,13 @@ enum ChatText {
       task = nil
       busy = false
       if let result {
-        if let plan = result.plan, !plan.valid(store.library) {
+        if let plan = result.plan, !plan.valid(store.publicLibrary) {
           failure = AppLanguage.text("ai_error_generic")
           return
         }
         display(result, question: question)
         if let evidence = result.evidence, result.failure == nil, result.plan == nil {
-          guard evidence.items.allSatisfy(store.library.clips.contains) else {
+          guard evidence.items.allSatisfy(store.publicLibrary.clips.contains) else {
             failure = AppLanguage.text("ai_error_reference_not_found")
             return
           }
@@ -358,7 +358,7 @@ struct Assistant: View {
   var contextClip: Clip? {
     guard chat.loaded, chat.bookURL != nil else { return clip }
     guard let id = chat.book.current.contextID else { return nil }
-    return store.library.clips.first { $0.id == id && $0.agentEligible }
+    return store.publicLibrary.clips.first { $0.id == id && $0.agentEligible }
   }
   var contextText: String {
     guard let current = contextClip else { return "" }
@@ -645,7 +645,7 @@ extension Conversation {
       chat.ask(
         question, source: source, image: selected?.image, models: models, mode: mode,
         context: context,
-        candidates: useHistory && selected == nil ? store.library.clips : nil)
+        candidates: useHistory && selected == nil ? store.publicLibrary.clips : nil)
     }
     chat.route(
       question, store: store,
